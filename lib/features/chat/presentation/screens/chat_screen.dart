@@ -1,8 +1,11 @@
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../data/services/chat_service.dart';
+import '../../../media/data/services/cloudinary_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -20,6 +23,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final ChatService _chatService = ChatService();
+  final CloudinaryService _cloudinaryService = CloudinaryService();
   final TextEditingController _controller = TextEditingController();
 
   bool _sending = false;
@@ -38,14 +42,140 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } catch (e) {
       _controller.text = text;
+      _showError('ارسال پیام ناموفق بود');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _uploadMedia({required bool video}) async {
+    if (_sending) return;
+
+    setState(() => _sending = true);
+
+    try {
+      final media = video
+          ? await _cloudinaryService.uploadVideo()
+          : await _cloudinaryService.uploadImage();
+
+      await _chatService.sendMediaMessage(
+        conversationId: widget.conversationId,
+        media: media,
+      );
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('ارسال پیام ناموفق بود')),
+          const SnackBar(content: Text('رسانه با موفقیت ارسال شد ❤️')),
         );
       }
+    } catch (e) {
+      _showError('آپلود یا ارسال رسانه ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  void _showMediaOptions() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surface,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _mediaOption(
+                icon: Icons.photo,
+                title: 'ارسال عکس',
+                onTap: () {
+                  Navigator.pop(context);
+                  _uploadMedia(video: false);
+                },
+              ),
+              _mediaOption(
+                icon: Icons.video_library,
+                title: 'ارسال ویدیو',
+                onTap: () {
+                  Navigator.pop(context);
+                  _uploadMedia(video: true);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _mediaOption({
+    required IconData icon,
+    required String title,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircleAvatar(
+            radius: 27,
+            backgroundColor: AppColors.cherry,
+            child: Icon(icon, color: Colors.white),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            style: const TextStyle(color: AppColors.text),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMessageMedia(Map<String, dynamic> data) {
+    final type = data['type']?.toString() ?? '';
+    final url = data['mediaUrl']?.toString() ?? '';
+
+    if (url.isEmpty) return const SizedBox.shrink();
+
+    if (type == 'image') {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(13),
+        child: Image.network(
+          url,
+          width: 240,
+          fit: BoxFit.cover,
+          loadingBuilder: (context, child, progress) {
+            if (progress == null) return child;
+            return const SizedBox(
+              width: 240,
+              height: 170,
+              child: Center(child: CircularProgressIndicator()),
+            );
+          },
+          errorBuilder: (context, error, stackTrace) {
+            return const Text(
+              'نمایش عکس ناموفق بود',
+              style: TextStyle(color: AppColors.text),
+            );
+          },
+        ),
+      );
     }
 
-    if (mounted) setState(() => _sending = false);
+    if (type == 'video') {
+      return InlineVideoPlayer(url: url);
+    }
+
+    return const SizedBox.shrink();
   }
 
   @override
@@ -101,6 +231,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     final data = messages[index].data();
                     final isMe =
                         data['senderId'] == _chatService.currentUserId;
+                    final type = data['type']?.toString() ?? 'text';
 
                     final timestamp = data['createdAt'];
                     final time = timestamp is Timestamp
@@ -116,7 +247,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: Container(
                         constraints: const BoxConstraints(maxWidth: 280),
                         margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(13),
+                        padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           gradient: isMe
                               ? const LinearGradient(
@@ -133,13 +264,16 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text(
-                              data['text']?.toString() ?? '',
-                              style: const TextStyle(
-                                color: AppColors.text,
-                                fontSize: 16,
+                            if (type == 'image' || type == 'video')
+                              _buildMessageMedia(data),
+                            if (type == 'text')
+                              Text(
+                                data['text']?.toString() ?? '',
+                                style: const TextStyle(
+                                  color: AppColors.text,
+                                  fontSize: 16,
+                                ),
                               ),
-                            ),
                             const SizedBox(height: 5),
                             Text(
                               time,
@@ -167,6 +301,14 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             child: Row(
               children: [
+                IconButton(
+                  onPressed: _sending ? null : _showMediaOptions,
+                  icon: const Icon(
+                    Icons.add_circle,
+                    color: AppColors.raspberry,
+                    size: 29,
+                  ),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _controller,
@@ -194,6 +336,97 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
               ],
+            ),
+          ),
+          if (_sending)
+            const LinearProgressIndicator(
+              color: AppColors.raspberry,
+              backgroundColor: AppColors.surface,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class InlineVideoPlayer extends StatefulWidget {
+  final String url;
+
+  const InlineVideoPlayer({
+    super.key,
+    required this.url,
+  });
+
+  @override
+  State<InlineVideoPlayer> createState() => _InlineVideoPlayerState();
+}
+
+class _InlineVideoPlayerState extends State<InlineVideoPlayer> {
+  late final VideoPlayerController _controller;
+  bool _initialized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = VideoPlayerController.networkUrl(
+      Uri.parse(widget.url),
+    );
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await _controller.initialize();
+      if (mounted) {
+        setState(() => _initialized = true);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _initialized = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_initialized) {
+      return const SizedBox(
+        width: 240,
+        height: 160,
+        child: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: 240,
+      child: Column(
+        children: [
+          AspectRatio(
+            aspectRatio: _controller.value.aspectRatio,
+            child: VideoPlayer(_controller),
+          ),
+          IconButton(
+            onPressed: () {
+              setState(() {
+                if (_controller.value.isPlaying) {
+                  _controller.pause();
+                } else {
+                  _controller.play();
+                }
+              });
+            },
+            icon: Icon(
+              _controller.value.isPlaying
+                  ? Icons.pause_circle
+                  : Icons.play_circle,
+              color: Colors.white,
+              size: 38,
             ),
           ),
         ],
