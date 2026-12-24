@@ -39,7 +39,18 @@ service cloud.firestore {
         allow update: if false;
       }
     }
+    match /usernames/{username} {
+      allow read: if signedIn();
 
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
+
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+
+      allow delete: if false;
+    }
     match /conversations/{conversationId} {
 
       allow create: if signedIn()
