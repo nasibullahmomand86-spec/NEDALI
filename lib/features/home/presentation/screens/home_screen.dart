@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../../../../core/theme/app_colors.dart';
+import '../../../stories/presentation/screens/stories_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -17,6 +19,15 @@ class _HomeScreenState extends State<HomeScreen> {
     Center(child: Text('پیام‌ها', style: TextStyle(color: AppColors.text))),
     Center(child: Text('پروفایل', style: TextStyle(color: AppColors.text))),
   ];
+
+  void _openStories() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const StoriesScreen(),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -41,13 +52,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   const Spacer(),
                   IconButton(
                     onPressed: () {},
-                    icon: const Icon(Icons.search,
-                        color: AppColors.text, size: 27),
+                    icon: const Icon(
+                      Icons.search,
+                      color: AppColors.text,
+                      size: 27,
+                    ),
                   ),
                   IconButton(
                     onPressed: () {},
-                    icon: const Icon(Icons.notifications_none,
-                        color: AppColors.text, size: 27),
+                    icon: const Icon(
+                      Icons.notifications_none,
+                      color: AppColors.text,
+                      size: 27,
+                    ),
                   ),
                 ],
               ),
@@ -96,11 +113,27 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.all(12),
-                children: const [
-                  StoryItem(title: 'استوری من', icon: Icons.add),
-                  StoryItem(title: 'دوستان', icon: Icons.person),
-                  StoryItem(title: 'جدیدها', icon: Icons.auto_awesome),
-                  StoryItem(title: 'آنلاین‌ها', icon: Icons.circle),
+                children: [
+                  StoryItem(
+                    title: 'استوری من',
+                    icon: Icons.add,
+                    onTap: _openStories,
+                  ),
+                  StoryItem(
+                    title: 'دوستان',
+                    icon: Icons.person,
+                    onTap: _openStories,
+                  ),
+                  StoryItem(
+                    title: 'جدیدها',
+                    icon: Icons.auto_awesome,
+                    onTap: _openStories,
+                  ),
+                  StoryItem(
+                    title: 'آنلاین‌ها',
+                    icon: Icons.circle,
+                    onTap: _openStories,
+                  ),
                 ],
               ),
             ),
@@ -111,7 +144,9 @@ class _HomeScreenState extends State<HomeScreen> {
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: AppColors.surface,
-          border: Border(top: BorderSide(color: AppColors.border)),
+          border: Border(
+            top: BorderSide(color: AppColors.border),
+          ),
         ),
         child: BottomNavigationBar(
           currentIndex: selectedIndex,
@@ -122,13 +157,21 @@ class _HomeScreenState extends State<HomeScreen> {
           unselectedItemColor: AppColors.secondaryText,
           items: const [
             BottomNavigationBarItem(
-                icon: Icon(Icons.home_rounded), label: 'خانه'),
+              icon: Icon(Icons.home_rounded),
+              label: 'خانه',
+            ),
             BottomNavigationBarItem(
-                icon: Icon(Icons.people_alt_rounded), label: 'دوستان'),
+              icon: Icon(Icons.people_alt_rounded),
+              label: 'دوستان',
+            ),
             BottomNavigationBarItem(
-                icon: Icon(Icons.chat_bubble_rounded), label: 'پیام‌ها'),
+              icon: Icon(Icons.chat_bubble_rounded),
+              label: 'پیام‌ها',
+            ),
             BottomNavigationBarItem(
-                icon: Icon(Icons.person_rounded), label: 'پروفایل'),
+              icon: Icon(Icons.person_rounded),
+              label: 'پروفایل',
+            ),
           ],
         ),
       ),
@@ -139,36 +182,55 @@ class _HomeScreenState extends State<HomeScreen> {
 class StoryItem extends StatelessWidget {
   final String title;
   final IconData icon;
+  final VoidCallback onTap;
 
   const StoryItem({
     super.key,
     required this.title,
     required this.icon,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 7),
-      child: Column(
-        children: [
-          Container(
-            width: 62,
-            height: 62,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                colors: [AppColors.cherry, AppColors.royalPurple],
+    return GestureDetector(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        child: Column(
+          children: [
+            Container(
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [
+                    AppColors.cherry,
+                    AppColors.royalPurple,
+                  ],
+                ),
+                border: Border.all(
+                  color: AppColors.pink,
+                  width: 2,
+                ),
               ),
-              border: Border.all(color: AppColors.pink, width: 2),
+              child: Icon(
+                icon,
+                color: Colors.white,
+                size: 27,
+              ),
             ),
-            child: Icon(icon, color: Colors.white, size: 27),
-          ),
-          const SizedBox(height: 6),
-          Text(title,
+            const SizedBox(height: 6),
+            Text(
+              title,
               style: const TextStyle(
-                  color: AppColors.secondaryText, fontSize: 11)),
-        ],
+                color: AppColors.secondaryText,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
