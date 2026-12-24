@@ -1,3 +1,4 @@
+
 rules_version = '2';
 
 service cloud.firestore {
@@ -11,6 +12,32 @@ service cloud.firestore {
       return signedIn()
         && request.auth.uid in
         get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+    }
+
+    match /users/{userId} {
+      allow create: if signedIn()
+        && request.auth.uid == userId;
+
+      allow read: if signedIn();
+
+      allow update: if signedIn()
+        && request.auth.uid == userId;
+
+      allow delete: if false;
+
+      match /following/{targetId} {
+        allow read: if signedIn();
+        allow create, delete: if signedIn()
+          && request.auth.uid == userId;
+        allow update: if false;
+      }
+
+      match /followers/{followerId} {
+        allow read: if signedIn();
+        allow create, delete: if signedIn()
+          && request.auth.uid == followerId;
+        allow update: if false;
+      }
     }
 
     match /conversations/{conversationId} {
@@ -42,10 +69,35 @@ service cloud.firestore {
 
         allow create: if isParticipant(conversationId)
           && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.type in ['text', 'image', 'video']
+          && request.resource.data.keys().hasOnly([
+            'text',
+            'type',
+            'senderId',
+            'createdAt',
+            'mediaUrl',
+            'publicId',
+            'format',
+            'bytes',
+            'width',
+            'height'
+          ])
           && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 5000
-          && request.resource.data.type == 'text';
+          && (
+            (
+              request.resource.data.type == 'text'
+              && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 5000
+            )
+            ||
+            (
+              request.resource.data.type in ['image', 'video']
+              && request.resource.data.text == ''
+              && request.resource.data.mediaUrl is string
+              && request.resource.data.mediaUrl.size() > 0
+              && request.resource.data.publicId is string
+            )
+          );
 
         allow update, delete: if false;
       }
