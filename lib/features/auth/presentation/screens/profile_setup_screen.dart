@@ -49,16 +49,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         username: username,
       );
 
-      if (!mounted) return;
-
-      Navigator.of(context).pop();
+      // AuthGate با تغییر اطلاعات Firestore
+      // به‌صورت خودکار صفحهٔ خانه را باز می‌کند.
     } catch (e) {
-      if (!mounted) return;
-      showMessage('ثبت پروفایل ناموفق بود');
-    }
-
-    if (mounted) {
-      setState(() => loading = false);
+      if (mounted) {
+        showMessage('ثبت پروفایل ناموفق بود. دوباره تلاش کن.');
+        setState(() => loading = false);
+      }
     }
   }
 
