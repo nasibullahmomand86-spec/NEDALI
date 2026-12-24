@@ -1,11 +1,9 @@
-
-name: Build NEDALI APK
+name: NEDALI Build
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   build:
@@ -20,7 +18,15 @@ jobs:
         with:
           channel: stable
 
-      - name: Install dependencies
+      - name: Generate Android
+        run: |
+          flutter create --platforms=android --org com.nedali .
+
+      - name: Restore Firebase Config
+        run: |
+          test -f android/app/google-services.json
+
+      - name: Get Dependencies
         run: flutter pub get
 
       - name: Build APK
