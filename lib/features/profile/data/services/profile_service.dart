@@ -6,7 +6,9 @@ class ProfileService {
 
   String get _uid {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw Exception('ابتدا وارد حساب شو');
+    if (user == null) {
+      throw Exception('ابتدا وارد حساب شو');
+    }
     return user.uid;
   }
 
@@ -14,15 +16,49 @@ class ProfileService {
     required String name,
     required String username,
   }) async {
-    await _db.collection('users').doc(_uid).set({
-      'uid': _uid,
-      'phoneNumber': FirebaseAuth.instance.currentUser?.phoneNumber,
-      'name': name.trim(),
-      'username': username.trim().toLowerCase(),
-      'bio': '',
-      'photoUrl': '',
-      'createdAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    final uid = _uid;
+    final cleanName = name.trim();
+    final cleanUsername = username.trim().toLowerCase();
+
+    if (cleanName.isEmpty ||
+        !RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(cleanUsername)) {
+      throw Exception('اطلاعات پروفایل معتبر نیست');
+    }
+
+    final userRef = _db.collection('users').doc(uid);
+    final usernameRef =
+        _db.collection('usernames').doc(cleanUsername);
+
+    await _db.runTransaction((transaction) async {
+      final usernameSnapshot = await transaction.get(usernameRef);
+
+      if (usernameSnapshot.exists) {
+        final existingUid = usernameSnapshot.data()?['uid'];
+
+        if (existingUid != uid) {
+          throw Exception('این نام کاربری قبلاً گرفته شده است');
+        }
+      }
+
+      transaction.set(usernameRef, {
+        'uid': uid,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      transaction.set(
+        userRef,
+        {
+          'uid': uid,
+          'phoneNumber': FirebaseAuth.instance.currentUser?.phoneNumber,
+          'name': cleanName,
+          'username': cleanUsername,
+          'bio': '',
+          'photoUrl': '',
+          'createdAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+    });
   }
 
   Future<DocumentSnapshot<Map<String, dynamic>>> getMyProfile() {
