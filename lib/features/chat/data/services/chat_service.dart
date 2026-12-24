@@ -17,23 +17,66 @@ class ChatService {
     final message = text.trim();
     if (message.isEmpty) return;
 
-    final conversation = _db
-        .collection('conversations')
-        .doc(conversationId);
+    await _saveMessage(
+      conversationId: conversationId,
+      data: {
+        'text': message,
+        'type': 'text',
+      },
+      lastMessage: message,
+    );
+  }
+
+  Future<void> sendMediaMessage({
+    required String conversationId,
+    required Map<String, dynamic> media,
+  }) async {
+    final type = media['resourceType'] == 'video'
+        ? 'video'
+        : 'image';
+
+    final url = media['url'];
+
+    if (url == null || url.toString().isEmpty) {
+      throw Exception('آدرس رسانه معتبر نیست');
+    }
+
+    await _saveMessage(
+      conversationId: conversationId,
+      data: {
+        'text': '',
+        'type': type,
+        'mediaUrl': url,
+        'publicId': media['publicId'],
+        'format': media['format'],
+        'bytes': media['bytes'],
+        'width': media['width'],
+        'height': media['height'],
+      },
+      lastMessage: type == 'video' ? '🎥 ویدیو' : '📷 عکس',
+    );
+  }
+
+  Future<void> _saveMessage({
+    required String conversationId,
+    required Map<String, dynamic> data,
+    required String lastMessage,
+  }) async {
+    final conversation =
+        _db.collection('conversations').doc(conversationId);
 
     final messageRef = conversation.collection('messages').doc();
 
     final batch = _db.batch();
 
     batch.set(messageRef, {
+      ...data,
       'senderId': currentUserId,
-      'text': message,
-      'type': 'text',
       'createdAt': FieldValue.serverTimestamp(),
     });
 
     batch.update(conversation, {
-      'lastMessage': message,
+      'lastMessage': lastMessage,
       'lastMessageSenderId': currentUserId,
       'lastMessageAt': FieldValue.serverTimestamp(),
     });
