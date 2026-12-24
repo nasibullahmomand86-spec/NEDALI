@@ -102,5 +102,19 @@ service cloud.firestore {
         allow update, delete: if false;
       }
     }
+     match /stories/{storyId} {
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.type in ['image', 'video']
+        && request.resource.data.mediaUrl is string
+        && request.resource.data.expiresAt is timestamp;
+
+      allow read: if signedIn();
+
+      allow delete: if signedIn()
+        && resource.data.userId == request.auth.uid;
+
+      allow update: if false;
+   }
   }
-}
+ }
