@@ -1,35 +1,56 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/theme/app_colors.dart';
+import '../../data/services/chat_service.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key});
+  final String conversationId;
+  final String title;
+
+  const ChatScreen({
+    super.key,
+    required this.conversationId,
+    this.title = 'گفتگو',
+  });
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final messageController = TextEditingController();
+  final ChatService _chatService = ChatService();
+  final TextEditingController _controller = TextEditingController();
 
-  final List<Map<String, dynamic>> messages = [];
+  bool _sending = false;
 
-  void sendMessage() {
-    final text = messageController.text.trim();
-    if (text.isEmpty) return;
+  Future<void> _sendMessage() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _sending) return;
 
-    setState(() {
-      messages.add({
-        'text': text,
-        'time': TimeOfDay.now().format(context),
-        'isMe': true,
-      });
-      messageController.clear();
-    });
+    setState(() => _sending = true);
+    _controller.clear();
+
+    try {
+      await _chatService.sendMessage(
+        conversationId: widget.conversationId,
+        text: text,
+      );
+    } catch (e) {
+      _controller.text = text;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ارسال پیام ناموفق بود')),
+        );
+      }
+    }
+
+    if (mounted) setState(() => _sending = false);
   }
 
   @override
   void dispose() {
-    messageController.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
@@ -38,104 +59,117 @@ class _ChatScreenState extends State<ChatScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: AppColors.surface,
-        title: const Row(
-          children: [
-            CircleAvatar(
-              backgroundColor: AppColors.cherry,
-              child: Icon(Icons.person, color: Colors.white),
-            ),
-            SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('گفتگو',
-                    style: TextStyle(color: AppColors.text, fontSize: 17)),
-                Text('آنلاین',
-                    style: TextStyle(
-                        color: AppColors.online, fontSize: 11)),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            onPressed: () {},
-            icon: const Icon(Icons.call, color: AppColors.text),
-          ),
-          IconButton(
-            onPressed: () {},
-            icon: const Icon(Icons.videocam, color: AppColors.text),
-          ),
-        ],
+        title: Text(widget.title),
       ),
       body: Column(
         children: [
           Expanded(
-            child: messages.isEmpty
-                ? const Center(
+            child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _chatService.getMessages(widget.conversationId),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text(
+                      'خطا در دریافت پیام‌ها',
+                      style: TextStyle(color: AppColors.secondaryText),
+                    ),
+                  );
+                }
+
+                if (!snapshot.hasData) {
+                  return const Center(
+                    child: CircularProgressIndicator(),
+                  );
+                }
+
+                final messages = snapshot.data!.docs;
+
+                if (messages.isEmpty) {
+                  return const Center(
                     child: Text(
                       'گفتگوی خود را آغاز کنید 🍒',
                       style: TextStyle(color: AppColors.secondaryText),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: messages.length,
-                    itemBuilder: (context, index) {
-                      final message = messages[index];
-                      return Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(14),
-                          constraints: const BoxConstraints(maxWidth: 280),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [
-                                AppColors.cherryDark,
-                                AppColors.royalPurple,
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                message['text'],
-                                style: const TextStyle(
-                                    color: Colors.white, fontSize: 16),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                message['time'],
-                                style: const TextStyle(
-                                    color: Colors.white70, fontSize: 10),
-                              ),
-                            ],
-                          ),
+                  );
+                }
+
+                return ListView.builder(
+                  reverse: true,
+                  padding: const EdgeInsets.all(16),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    final data = messages[index].data();
+                    final isMe =
+                        data['senderId'] == _chatService.currentUserId;
+
+                    final timestamp = data['createdAt'];
+                    final time = timestamp is Timestamp
+                        ? TimeOfDay.fromDateTime(
+                            timestamp.toDate(),
+                          ).format(context)
+                        : '';
+
+                    return Align(
+                      alignment: isMe
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 280),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(13),
+                        decoration: BoxDecoration(
+                          gradient: isMe
+                              ? const LinearGradient(
+                                  colors: [
+                                    AppColors.cherryDark,
+                                    AppColors.royalPurple,
+                                  ],
+                                )
+                              : null,
+                          color: isMe ? null : AppColors.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: AppColors.border),
                         ),
-                      );
-                    },
-                  ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              data['text']?.toString() ?? '',
+                              style: const TextStyle(
+                                color: AppColors.text,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              time,
+                              style: const TextStyle(
+                                color: AppColors.secondaryText,
+                                fontSize: 10,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           ),
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: AppColors.surface,
-              border: Border(top: BorderSide(color: AppColors.border)),
+              border: Border(
+                top: BorderSide(color: AppColors.border),
+              ),
             ),
             child: Row(
               children: [
-                IconButton(
-                  onPressed: () {},
-                  icon: const Icon(Icons.attach_file,
-                      color: AppColors.raspberry),
-                ),
                 Expanded(
                   child: TextField(
-                    controller: messageController,
+                    controller: _controller,
                     style: const TextStyle(color: AppColors.text),
                     decoration: InputDecoration(
                       hintText: 'پیام خود را بنویسید...',
@@ -143,19 +177,20 @@ class _ChatScreenState extends State<ChatScreen> {
                       fillColor: AppColors.background,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(25),
-                        borderSide: BorderSide.none,
                       ),
                     ),
-                    onSubmitted: (_) => sendMessage(),
+                    onSubmitted: (_) => _sendMessage(),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 9),
                 CircleAvatar(
                   backgroundColor: AppColors.cherry,
                   child: IconButton(
-                    onPressed: sendMessage,
-                    icon: const Icon(Icons.send,
-                        color: Colors.white, size: 19),
+                    onPressed: _sending ? null : _sendMessage,
+                    icon: const Icon(
+                      Icons.send,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ],
