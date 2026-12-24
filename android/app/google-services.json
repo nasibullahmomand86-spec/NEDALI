@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "283098277378",
+    "project_id": "nedali-6d579",
+    "storage_bucket": "nedali-6d579.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:283098277378:android:1a58a559287733fb26e91b",
+        "android_client_info": {
+          "package_name": "com.nedali.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAKRyARxvH-aHf5D8t423zOKNoW4ZxbkFk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
