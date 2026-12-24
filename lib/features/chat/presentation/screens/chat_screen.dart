@@ -6,6 +6,7 @@ import 'package:video_player/video_player.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../data/services/chat_service.dart';
 import '../../../media/data/services/cloudinary_service.dart';
+import '../../../media/data/services/media_download_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -24,9 +25,11 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final ChatService _chatService = ChatService();
   final CloudinaryService _cloudinaryService = CloudinaryService();
+  final MediaDownloadService _downloadService = MediaDownloadService();
   final TextEditingController _controller = TextEditingController();
 
   bool _sending = false;
+  bool _downloading = false;
 
   Future<void> _sendMessage() async {
     final text = _controller.text.trim();
@@ -72,6 +75,49 @@ class _ChatScreenState extends State<ChatScreen> {
       _showError('آپلود یا ارسال رسانه ناموفق بود: $e');
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _downloadMedia(Map<String, dynamic> data) async {
+    if (_downloading) return;
+
+    final url = data['mediaUrl']?.toString() ?? '';
+    final type = data['type']?.toString() ?? '';
+    final format = data['format']?.toString() ?? '';
+
+    if (url.isEmpty) {
+      _showError('آدرس فایل پیدا نشد');
+      return;
+    }
+
+    final extension = format.isNotEmpty
+        ? format.toLowerCase()
+        : type == 'video'
+            ? 'mp4'
+            : 'jpg';
+
+    final fileName =
+        'nedali_${DateTime.now().millisecondsSinceEpoch}.$extension';
+
+    setState(() => _downloading = true);
+
+    try {
+      await _downloadService.downloadMedia(
+        url: url,
+        fileName: fileName,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('فایل با موفقیت در گالری ذخیره شد ❤️'),
+          ),
+        );
+      }
+    } catch (e) {
+      _showError('ذخیره فایل ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _downloading = false);
     }
   }
 
@@ -146,8 +192,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (url.isEmpty) return const SizedBox.shrink();
 
+    Widget mediaWidget;
+
     if (type == 'image') {
-      return ClipRRect(
+      mediaWidget = ClipRRect(
         borderRadius: BorderRadius.circular(13),
         child: Image.network(
           url,
@@ -169,13 +217,32 @@ class _ChatScreenState extends State<ChatScreen> {
           },
         ),
       );
+    } else if (type == 'video') {
+      mediaWidget = InlineVideoPlayer(url: url);
+    } else {
+      return const SizedBox.shrink();
     }
 
-    if (type == 'video') {
-      return InlineVideoPlayer(url: url);
-    }
-
-    return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        mediaWidget,
+        const SizedBox(height: 5),
+        TextButton.icon(
+          onPressed: _downloading
+              ? null
+              : () => _downloadMedia(data),
+          icon: const Icon(
+            Icons.download_rounded,
+            color: AppColors.pink,
+          ),
+          label: Text(
+            _downloading ? 'در حال ذخیره...' : 'ذخیره در گالری',
+            style: const TextStyle(color: AppColors.text),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -364,6 +431,7 @@ class InlineVideoPlayer extends StatefulWidget {
 class _InlineVideoPlayerState extends State<InlineVideoPlayer> {
   late final VideoPlayerController _controller;
   bool _initialized = false;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -381,7 +449,9 @@ class _InlineVideoPlayerState extends State<InlineVideoPlayer> {
         setState(() => _initialized = true);
       }
     } catch (e) {
-      if (mounted) setState(() => _initialized = false);
+      if (mounted) {
+        setState(() => _failed = true);
+      }
     }
   }
 
@@ -393,6 +463,19 @@ class _InlineVideoPlayerState extends State<InlineVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
+    if (_failed) {
+      return const SizedBox(
+        width: 240,
+        height: 160,
+        child: Center(
+          child: Text(
+            'پخش ویدیو ناموفق بود',
+            style: TextStyle(color: AppColors.text),
+          ),
+        ),
+      );
+    }
+
     if (!_initialized) {
       return const SizedBox(
         width: 240,
