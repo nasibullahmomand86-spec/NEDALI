@@ -4,7 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 
 class CloudinaryService {
-  CloudinaryService._();
+  CloudinaryService();
 
   static const String _cloudName = 'qgxw6pxr';
   static const String _uploadPreset = 'nedali_upload';
