@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../media/data/services/cloudinary_service.dart';
@@ -35,8 +36,6 @@ class _StoriesScreenState extends State<StoriesScreen> {
         throw Exception('ابتدا وارد حساب خود شوید');
       }
 
-      final now = DateTime.now();
-
       await _db.collection('stories').add({
         'userId': user.uid,
         'mediaUrl': media['url'],
@@ -45,7 +44,7 @@ class _StoriesScreenState extends State<StoriesScreen> {
         'format': media['format'],
         'createdAt': FieldValue.serverTimestamp(),
         'expiresAt': Timestamp.fromDate(
-          now.add(const Duration(hours: 24)),
+          DateTime.now().add(const Duration(hours: 24)),
         ),
       });
 
@@ -77,22 +76,14 @@ class _StoriesScreenState extends State<StoriesScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _option(
-                Icons.photo,
-                'استوری عکس',
-                () {
-                  Navigator.pop(context);
-                  _addStory(video: false);
-                },
-              ),
-              _option(
-                Icons.video_library,
-                'استوری ویدیو',
-                () {
-                  Navigator.pop(context);
-                  _addStory(video: true);
-                },
-              ),
+              _option(Icons.photo, 'استوری عکس', () {
+                Navigator.pop(context);
+                _addStory(video: false);
+              }),
+              _option(Icons.video_library, 'استوری ویدیو', () {
+                Navigator.pop(context);
+                _addStory(video: true);
+              }),
             ],
           ),
         ),
@@ -126,62 +117,10 @@ class _StoriesScreenState extends State<StoriesScreen> {
   }
 
   void _openStory(Map<String, dynamic> data) {
-    final url = data['mediaUrl']?.toString() ?? '';
-    final type = data['type']?.toString() ?? '';
-
-    if (url.isEmpty) return;
-
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: AppColors.background,
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(
-                    Icons.close,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-              if (type == 'image')
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(15),
-                  child: Image.network(
-                    url,
-                    fit: BoxFit.contain,
-                    loadingBuilder: (context, child, progress) {
-                      if (progress == null) return child;
-                      return const Padding(
-                        padding: EdgeInsets.all(40),
-                        child: CircularProgressIndicator(),
-                      );
-                    },
-                    errorBuilder: (context, error, stack) {
-                      return const Text(
-                        'نمایش عکس ناموفق بود',
-                        style: TextStyle(color: AppColors.text),
-                      );
-                    },
-                  ),
-                )
-              else
-                const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Text(
-                    'ویدیو در بخش نمایش ویدیو تکمیل خواهد شد.',
-                    style: TextStyle(color: AppColors.text),
-                  ),
-                ),
-            ],
-          ),
-        ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StoryViewer(data: data),
       ),
     );
   }
@@ -194,18 +133,17 @@ class _StoriesScreenState extends State<StoriesScreen> {
 
     return GestureDetector(
       onTap: () => _openStory(data),
-      child: Container(
-        width: 112,
-        margin: const EdgeInsets.only(right: 12),
+      child: SizedBox(
+        width: 100,
         child: Column(
           children: [
             Container(
-              width: 88,
-              height: 88,
+              width: 84,
+              height: 84,
               padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 shape: BoxShape.circle,
-                gradient: const LinearGradient(
+                gradient: LinearGradient(
                   colors: [
                     AppColors.cherry,
                     AppColors.violet,
@@ -343,11 +281,9 @@ class _StoriesScreenState extends State<StoriesScreen> {
                 .snapshots(),
             builder: (context, snapshot) {
               if (snapshot.hasError) {
-                return const Center(
-                  child: Text(
-                    'خطا در دریافت استوری‌ها',
-                    style: TextStyle(color: AppColors.secondaryText),
-                  ),
+                return const Text(
+                  'خطا در دریافت استوری‌ها',
+                  style: TextStyle(color: AppColors.secondaryText),
                 );
               }
 
@@ -358,8 +294,7 @@ class _StoriesScreenState extends State<StoriesScreen> {
               }
 
               final stories = snapshot.data!.docs.where((doc) {
-                final data = doc.data();
-                final expiry = data['expiresAt'];
+                final expiry = doc.data()['expiresAt'];
 
                 return expiry is Timestamp &&
                     expiry.toDate().isAfter(DateTime.now());
@@ -381,7 +316,6 @@ class _StoriesScreenState extends State<StoriesScreen> {
                           'هنوز استوری‌ای وجود ندارد',
                           style: TextStyle(
                             color: AppColors.secondaryText,
-                            fontSize: 15,
                           ),
                         ),
                       ],
@@ -399,6 +333,161 @@ class _StoriesScreenState extends State<StoriesScreen> {
               );
             },
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class StoryViewer extends StatefulWidget {
+  final Map<String, dynamic> data;
+
+  const StoryViewer({
+    super.key,
+    required this.data,
+  });
+
+  @override
+  State<StoryViewer> createState() => _StoryViewerState();
+}
+
+class _StoryViewerState extends State<StoryViewer> {
+  VideoPlayerController? _controller;
+  bool _loading = false;
+  bool _failed = false;
+
+  bool get _isVideo => widget.data['type'] == 'video';
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (_isVideo) {
+      _initializeVideo();
+    }
+  }
+
+  Future<void> _initializeVideo() async {
+    final url = widget.data['mediaUrl']?.toString() ?? '';
+
+    if (url.isEmpty) {
+      setState(() => _failed = true);
+      return;
+    }
+
+    setState(() => _loading = true);
+
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(url),
+    );
+
+    _controller = controller;
+
+    try {
+      await controller.initialize();
+
+      if (!mounted) return;
+
+      await controller.setLooping(true);
+      await controller.play();
+
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = widget.data['mediaUrl']?.toString() ?? '';
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: const Text('استوری NEDALI'),
+      ),
+      body: Center(
+        child: _failed
+            ? const Text(
+                'نمایش استوری ناموفق بود',
+                style: TextStyle(color: Colors.white),
+              )
+            : _isVideo
+                ? _buildVideo()
+                : _buildImage(url),
+      ),
+    );
+  }
+
+  Widget _buildImage(String url) {
+    return InteractiveViewer(
+      child: Image.network(
+        url,
+        fit: BoxFit.contain,
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+
+          return const CircularProgressIndicator();
+        },
+        errorBuilder: (context, error, stack) {
+          return const Text(
+            'نمایش عکس ناموفق بود',
+            style: TextStyle(color: Colors.white),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildVideo() {
+    if (_loading || _controller == null) {
+      return const CircularProgressIndicator();
+    }
+
+    final controller = _controller!;
+
+    if (!controller.value.isInitialized) {
+      return const CircularProgressIndicator();
+    }
+
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          if (controller.value.isPlaying) {
+            controller.pause();
+          } else {
+            controller.play();
+          }
+        });
+      },
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          AspectRatio(
+            aspectRatio: controller.value.aspectRatio,
+            child: VideoPlayer(controller),
+          ),
+          if (!controller.value.isPlaying)
+            const Icon(
+              Icons.play_circle_fill,
+              color: Colors.white,
+              size: 65,
+            ),
         ],
       ),
     );
