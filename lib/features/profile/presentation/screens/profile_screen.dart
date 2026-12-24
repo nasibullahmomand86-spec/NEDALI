@@ -1,5 +1,9 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+
 import '../../../../core/theme/app_colors.dart';
+import '../../data/services/profile_service.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -9,8 +13,23 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final nameController = TextEditingController(text: 'کاربر NEDALI');
-  final bioController = TextEditingController(text: 'ارتباط بدون مرز 🍒');
+  final ProfileService profileService = ProfileService();
+
+  final nameController = TextEditingController();
+  final bioController = TextEditingController();
+
+  bool loading = true;
+  bool saving = false;
+  bool initialized = false;
+
+  String username = '';
+  String phoneNumber = '';
+
+  @override
+  void initState() {
+    super.initState();
+    loadProfile();
+  }
 
   @override
   void dispose() {
@@ -19,8 +38,77 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.dispose();
   }
 
+  Future<void> loadProfile() async {
+    try {
+      final snapshot = await profileService.getMyProfile();
+
+      if (!mounted) return;
+
+      if (snapshot.exists) {
+        final data = snapshot.data()!;
+
+        nameController.text = data['name']?.toString() ?? '';
+        bioController.text = data['bio']?.toString() ?? '';
+        username = data['username']?.toString() ?? '';
+        phoneNumber = data['phoneNumber']?.toString() ?? '';
+      } else {
+        nameController.text = '';
+        bioController.text = '';
+      }
+
+      initialized = true;
+      setState(() => loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => loading = false);
+      showMessage('بارگذاری پروفایل ناموفق بود');
+    }
+  }
+
+  Future<void> saveProfile() async {
+    if (nameController.text.trim().isEmpty) {
+      showMessage('نام خود را وارد کن');
+      return;
+    }
+
+    setState(() => saving = true);
+
+    try {
+      await profileService.updateProfile(
+        name: nameController.text,
+        bio: bioController.text,
+      );
+
+      if (!mounted) return;
+
+      setState(() => saving = false);
+      showMessage('پروفایل با موفقیت ذخیره شد 🍒');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => saving = false);
+      showMessage('ذخیره پروفایل ناموفق بود');
+    }
+  }
+
+  void showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> logout() async {
+    await FirebaseAuth.instance.signOut();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (loading) {
+      return const Scaffold(
+        backgroundColor: AppColors.background,
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -41,33 +129,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
               decoration: const BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: LinearGradient(
-                  colors: [AppColors.cherry, AppColors.royalPurple],
+                  colors: [
+                    AppColors.cherry,
+                    AppColors.royalPurple,
+                  ],
                 ),
               ),
               child: const CircleAvatar(
                 radius: 58,
                 backgroundColor: AppColors.surface,
-                child: Icon(Icons.person, size: 65, color: AppColors.pink),
+                child: Icon(
+                  Icons.person,
+                  size: 65,
+                  color: AppColors.pink,
+                ),
               ),
             ),
             const SizedBox(height: 15),
-            const Text(
-              '@nedali_user',
-              style: TextStyle(
+            Text(
+              username.isEmpty ? 'نام کاربری ثبت نشده' : '@$username',
+              style: const TextStyle(
                 color: AppColors.secondaryText,
                 fontSize: 14,
               ),
             ),
+            const SizedBox(height: 8),
+            if (phoneNumber.isNotEmpty)
+              Text(
+                phoneNumber,
+                style: const TextStyle(
+                  color: AppColors.secondaryText,
+                  fontSize: 13,
+                ),
+              ),
             const SizedBox(height: 25),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: const [
-                _StatItem(number: '0', label: 'دنبال‌کننده'),
-                _StatItem(number: '0', label: 'دنبال‌شونده'),
-                _StatItem(number: '0', label: 'استوری'),
-              ],
-            ),
-            const SizedBox(height: 30),
             _ProfileField(
               label: 'نام نمایشی',
               controller: nameController,
@@ -78,19 +173,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
               label: 'درباره من',
               controller: bioController,
               icon: Icons.info_outline,
+              maxLines: 3,
             ),
             const SizedBox(height: 22),
             SizedBox(
               width: double.infinity,
               height: 52,
               child: ElevatedButton.icon(
-                onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('ذخیره پروفایل بعد از اتصال دیتابیس فعال می‌شود')),
-                  );
-                },
-                icon: const Icon(Icons.save_outlined),
-                label: const Text('ذخیره تغییرات'),
+                onPressed: saving ? null : saveProfile,
+                icon: saving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.save_outlined),
+                label: Text(
+                  saving ? 'در حال ذخیره...' : 'ذخیره تغییرات',
+                ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.cherry,
                   foregroundColor: Colors.white,
@@ -104,18 +206,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _ProfileOption(
               icon: Icons.lock_outline,
               title: 'حریم خصوصی و امنیت',
+              onTap: () {},
             ),
             _ProfileOption(
               icon: Icons.language,
               title: 'زبان برنامه',
+              onTap: () {},
             ),
             _ProfileOption(
               icon: Icons.notifications_outlined,
               title: 'اعلان‌ها',
+              onTap: () {},
             ),
             _ProfileOption(
               icon: Icons.logout,
               title: 'خروج از حساب',
+              onTap: logout,
             ),
           ],
         ),
@@ -124,51 +230,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 }
 
-class _StatItem extends StatelessWidget {
-  final String number;
-  final String label;
-
-  const _StatItem({required this.number, required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(
-          number,
-          style: const TextStyle(
-            color: AppColors.raspberry,
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        Text(
-          label,
-          style: const TextStyle(
-            color: AppColors.secondaryText,
-            fontSize: 12,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _ProfileField extends StatelessWidget {
   final String label;
   final TextEditingController controller;
   final IconData icon;
+  final int maxLines;
 
   const _ProfileField({
     required this.label,
     required this.controller,
     required this.icon,
+    this.maxLines = 1,
   });
 
   @override
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
+      maxLines: maxLines,
       style: const TextStyle(color: AppColors.text),
       decoration: InputDecoration(
         labelText: label,
@@ -186,12 +265,18 @@ class _ProfileField extends StatelessWidget {
 class _ProfileOption extends StatelessWidget {
   final IconData icon;
   final String title;
+  final VoidCallback onTap;
 
-  const _ProfileOption({required this.icon, required this.title});
+  const _ProfileOption({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
+      onTap: onTap,
       leading: Icon(icon, color: AppColors.raspberry),
       title: Text(
         title,
@@ -202,7 +287,6 @@ class _ProfileOption extends StatelessWidget {
         color: AppColors.secondaryText,
         size: 15,
       ),
-      onTap: () {},
     );
   }
 }
