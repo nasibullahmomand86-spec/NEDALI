@@ -37,7 +37,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     }
 
     if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(username)) {
-      showMessage('نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد');
+      showMessage(
+        'نام کاربری باید ۳ تا ۲۰ حرف انگلیسی، عدد یا _ باشد',
+      );
       return;
     }
 
@@ -49,13 +51,18 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         username: username,
       );
 
-      // AuthGate با تغییر اطلاعات Firestore
-      // به‌صورت خودکار صفحهٔ خانه را باز می‌کند.
+      // AuthGate پس از ثبت پروفایل، خودکار صفحه خانه را باز می‌کند.
     } catch (e) {
-      if (mounted) {
-        showMessage('ثبت پروفایل ناموفق بود. دوباره تلاش کن.');
-        setState(() => loading = false);
-      }
+      if (!mounted) return;
+
+      final message = e.toString().contains(
+        'این نام کاربری قبلاً گرفته شده است',
+      )
+          ? 'این نام کاربری قبلاً گرفته شده است'
+          : 'ثبت پروفایل ناموفق بود. دوباره تلاش کن.';
+
+      showMessage(message);
+      setState(() => loading = false);
     }
   }
 
@@ -93,7 +100,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                 const Text(
                   'برای ساخت حساب، اطلاعات پروفایلت را وارد کن.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.secondaryText),
+                  style: TextStyle(
+                    color: AppColors.secondaryText,
+                  ),
                 ),
                 const SizedBox(height: 30),
                 TextField(
