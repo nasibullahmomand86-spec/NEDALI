@@ -31,6 +31,8 @@ class _IncomingCallListenerState
 
   final Set<String> _handledCalls = {};
 
+  bool _openingCall = false;
+
   @override
   void initState() {
     super.initState();
@@ -42,6 +44,8 @@ class _IncomingCallListenerState
         .watchIncomingCalls()
         .listen(
       (snapshot) {
+        if (!mounted || _openingCall) return;
+
         for (final change in snapshot.docChanges) {
           if (change.type != DocumentChangeType.added) {
             continue;
@@ -54,15 +58,22 @@ class _IncomingCallListenerState
             continue;
           }
 
+          final data = change.doc.data();
+
+          if (data['status'] != 'ringing') {
+            continue;
+          }
+
           _handledCalls.add(callId);
 
-          _openIncomingCall(
-            callId,
-            change.doc.data(),
-          );
+          _openIncomingCall(callId, data);
+
+          break;
         }
       },
-      onError: (_) {},
+      onError: (_) {
+        // خطای موقت اتصال Firestore
+      },
     );
   }
 
@@ -70,19 +81,39 @@ class _IncomingCallListenerState
     String callId,
     Map<String, dynamic> callData,
   ) async {
-    if (!mounted || _activeCallId != null) return;
+    if (!mounted ||
+        _activeCallId != null ||
+        _openingCall) {
+      return;
+    }
 
+    _openingCall = true;
     _activeCallId = callId;
 
     final callerId = callData['callerId'] as String?;
     final callType = callData['type'] as String?;
 
-    if (callerId == null) {
-      _activeCallId = null;
-      return;
-    }
-
     try {
+      if (callerId == null || callerId.isEmpty) {
+        return;
+      }
+
+      // پیش از نمایش صفحه بررسی می‌کنیم که تماس هنوز برقرار است.
+      final callSnapshot = await FirebaseFirestore.instance
+          .collection('calls')
+          .doc(callId)
+          .get();
+
+      if (!mounted || !callSnapshot.exists) return;
+
+      final latestCall = callSnapshot.data();
+
+      if (latestCall == null ||
+          latestCall['status'] != 'ringing' ||
+          latestCall['calleeId'] == null) {
+        return;
+      }
+
       final userSnapshot = await FirebaseFirestore.instance
           .collection('users')
           .doc(callerId)
@@ -115,9 +146,10 @@ class _IncomingCallListenerState
         await _callService.rejectCall(callId);
       }
     } catch (_) {
-      // تماس ممکن است پیش از بازشدن صفحه پایان یافته باشد.
+      // خطای دریافت اطلاعات یا پایان تماس
     } finally {
       _activeCallId = null;
+      _openingCall = false;
     }
   }
 
