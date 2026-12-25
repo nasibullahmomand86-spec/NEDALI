@@ -276,7 +276,8 @@ class NotificationService {
 
         final videoCall = callData['type'] == 'video';
 
-        await NavigationService.open(
+        await NavigationService.openIncomingCall(
+          callId,
           IncomingCallScreen(
             callId: callId,
             callerId: callerId,
