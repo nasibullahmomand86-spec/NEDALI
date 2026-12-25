@@ -85,15 +85,28 @@ service cloud.firestore {
       allow delete: if false;
 
       match /messages/{messageId} {
+
         allow read: if isParticipant(conversationId);
 
         allow create: if isParticipant(conversationId)
           && request.resource.data.senderId == request.auth.uid
-          && request.resource.data.type in ['text', 'image', 'video']
+          && request.resource.data.type in [
+            'text',
+            'image',
+            'video',
+            'voice'
+          ]
           && request.resource.data.keys().hasOnly([
-            'text', 'type', 'senderId', 'createdAt',
-            'mediaUrl', 'publicId', 'format',
-            'bytes', 'width', 'height'
+            'text',
+            'type',
+            'senderId',
+            'createdAt',
+            'mediaUrl',
+            'publicId',
+            'format',
+            'bytes',
+            'width',
+            'height'
           ])
           && request.resource.data.text is string
           && (
@@ -104,11 +117,19 @@ service cloud.firestore {
             )
             ||
             (
-              request.resource.data.type in ['image', 'video']
+              request.resource.data.type in [
+                'image',
+                'video',
+                'voice'
+              ]
               && request.resource.data.text == ''
               && request.resource.data.mediaUrl is string
               && request.resource.data.mediaUrl.size() > 0
               && request.resource.data.publicId is string
+              && request.resource.data.publicId.size() > 0
+              && request.resource.data.format is string
+              && request.resource.data.bytes is int
+              && request.resource.data.bytes > 0
             )
           );
 
