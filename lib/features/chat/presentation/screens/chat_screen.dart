@@ -80,6 +80,25 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _uploadFile() async {
+    if (_sending) return;
+
+    setState(() => _sending = true);
+
+    try {
+      final file = await _cloudinaryService.uploadFile();
+
+      await _chatService.sendFileMessage(
+        conversationId: widget.conversationId,
+        file: file,
+      );
+    } catch (e) {
+      _showError('آپلود یا ارسال فایل ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   Future<void> _startVoiceRecording() async {
     if (_sending || _recording) return;
 
@@ -138,14 +157,26 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
-    final extension = format.isNotEmpty
-        ? format.toLowerCase()
-        : type == 'video'
-            ? 'mp4'
-            : 'jpg';
+    String fileName;
 
-    final fileName =
-        'nedali_${DateTime.now().millisecondsSinceEpoch}.$extension';
+    if (type == 'file') {
+      fileName = data['fileName']?.toString() ?? 'nedali_file';
+
+      if (!fileName.contains('.') && format.isNotEmpty) {
+        fileName = '$fileName.$format';
+      }
+    } else {
+      final extension = format.isNotEmpty
+          ? format.toLowerCase()
+          : type == 'video'
+              ? 'mp4'
+              : type == 'voice'
+                  ? 'm4a'
+                  : 'jpg';
+
+      fileName =
+          'nedali_${DateTime.now().millisecondsSinceEpoch}.$extension';
+    }
 
     setState(() => _downloading = true);
 
@@ -184,8 +215,10 @@ class _ChatScreenState extends State<ChatScreen> {
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
+          child: Wrap(
+            alignment: WrapAlignment.spaceAround,
+            spacing: 24,
+            runSpacing: 20,
             children: [
               _mediaOption(
                 icon: Icons.photo,
@@ -203,6 +236,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   _uploadMedia(video: true);
                 },
               ),
+              _mediaOption(
+                icon: Icons.attach_file,
+                title: 'ارسال فایل',
+                onTap: () {
+                  Navigator.pop(context);
+                  _uploadFile();
+                },
+              ),
             ],
           ),
         ),
@@ -217,18 +258,84 @@ class _ChatScreenState extends State<ChatScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: SizedBox(
+        width: 85,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: 27,
+              backgroundColor: AppColors.cherry,
+              child: Icon(icon, color: Colors.white),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.text),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFileMessage(Map<String, dynamic> data) {
+    final fileName = data['fileName']?.toString() ?? 'فایل';
+    final bytes = data['bytes'];
+    final sizeText = bytes is num
+        ? '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB'
+        : 'فایل پیوست';
+
+    return Container(
+      width: 240,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.background.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
         children: [
-          CircleAvatar(
-            radius: 27,
-            backgroundColor: AppColors.cherry,
-            child: Icon(icon, color: Colors.white),
+          const Icon(
+            Icons.insert_drive_file_rounded,
+            color: AppColors.pink,
+            size: 35,
           ),
-          const SizedBox(height: 8),
-          Text(
-            title,
-            style: const TextStyle(color: AppColors.text),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  fileName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  sizeText,
+                  style: const TextStyle(
+                    color: AppColors.secondaryText,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'دانلود فایل',
+            onPressed: _downloading
+                ? null
+                : () => _downloadMedia(data),
+            icon: const Icon(
+              Icons.download_rounded,
+              color: AppColors.raspberry,
+            ),
           ),
         ],
       ),
@@ -238,6 +345,10 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _buildMessageMedia(Map<String, dynamic> data) {
     final type = data['type']?.toString() ?? '';
     final url = data['mediaUrl']?.toString() ?? '';
+
+    if (type == 'file') {
+      return _buildFileMessage(data);
+    }
 
     if (url.isEmpty) return const SizedBox.shrink();
 
@@ -453,7 +564,8 @@ class _ChatScreenState extends State<ChatScreen> {
                           children: [
                             if (type == 'image' ||
                                 type == 'video' ||
-                                type == 'voice')
+                                type == 'voice' ||
+                                type == 'file')
                               _buildMessageMedia(data),
                             if (type == 'text')
                               Text(
@@ -521,6 +633,7 @@ class _ChatScreenState extends State<ChatScreen> {
                               borderRadius: BorderRadius.circular(25),
                             ),
                           ),
+                          onChanged: (_) => setState(() {}),
                           onSubmitted: (_) => _sendMessage(),
                         ),
                 ),
