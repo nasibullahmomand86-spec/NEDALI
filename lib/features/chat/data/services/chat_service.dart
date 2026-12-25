@@ -1,3 +1,4 @@
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -54,6 +55,30 @@ class ChatService {
         'height': media['height'],
       },
       lastMessage: type == 'video' ? '🎥 ویدیو' : '📷 عکس',
+    );
+  }
+
+  Future<void> sendVoiceMessage({
+    required String conversationId,
+    required Map<String, dynamic> audio,
+  }) async {
+    final url = audio['url'];
+
+    if (url == null || url.toString().isEmpty) {
+      throw Exception('آدرس پیام صوتی معتبر نیست');
+    }
+
+    await _saveMessage(
+      conversationId: conversationId,
+      data: {
+        'text': '',
+        'type': 'voice',
+        'mediaUrl': url,
+        'publicId': audio['publicId'],
+        'format': audio['format'],
+        'bytes': audio['bytes'],
+      },
+      lastMessage: '🎤 پیام صوتی',
     );
   }
 
