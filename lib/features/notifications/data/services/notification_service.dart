@@ -8,6 +8,10 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../../../../core/navigation/navigation_service.dart';
+import '../../../calls/presentation/screens/incoming_call_screen.dart';
+import '../../../chat/presentation/screens/chat_screen.dart';
+
 class NotificationService {
   NotificationService._();
 
@@ -101,7 +105,7 @@ class NotificationService {
           await _messaging.getInitialMessage();
 
       if (initialMessage != null) {
-        _handleNotificationTap(initialMessage);
+        await _handleNotificationData(initialMessage.data);
       }
 
       _initialized = true;
@@ -183,35 +187,107 @@ class NotificationService {
     }
   }
 
-  void _handleNotificationTap(RemoteMessage message) {
-    _handleNotificationData(message.data);
+  Future<void> _handleNotificationTap(
+    RemoteMessage message,
+  ) async {
+    await _handleNotificationData(message.data);
   }
 
   void _handleLocalNotificationTap(String? payload) {
     if (payload == null || payload.isEmpty) return;
 
     try {
-      final data = jsonDecode(payload);
+      final decoded = jsonDecode(payload);
 
-      if (data is Map<String, dynamic>) {
-        _handleNotificationData(data);
+      if (decoded is Map) {
+        final data = Map<String, dynamic>.from(decoded);
+        unawaited(_handleNotificationData(data));
       }
     } catch (error) {
       debugPrint('Notification payload error: $error');
     }
   }
 
-  void _handleNotificationData(Map<String, dynamic> data) {
-    final type = data['type'];
+  Future<void> _handleNotificationData(
+    Map<String, dynamic> data,
+  ) async {
+    try {
+      final currentUser = FirebaseAuth.instance.currentUser;
 
-    if (type == 'message') {
-      debugPrint(
-        'Message notification: ${data['conversationId']}',
-      );
-    } else if (type == 'incoming_call') {
-      debugPrint(
-        'Incoming call notification: ${data['callId']}',
-      );
+      if (currentUser == null) return;
+
+      final type = data['type']?.toString();
+
+      if (type == 'message') {
+        final conversationId =
+            data['conversationId']?.toString() ?? '';
+
+        if (conversationId.isEmpty) return;
+
+        await NavigationService.open(
+          ChatScreen(
+            conversationId: conversationId,
+          ),
+        );
+
+        return;
+      }
+
+      if (type == 'incoming_call') {
+        final callId = data['callId']?.toString() ?? '';
+
+        if (callId.isEmpty) return;
+
+        final callSnapshot = await _firestore
+            .collection('calls')
+            .doc(callId)
+            .get();
+
+        if (!callSnapshot.exists) return;
+
+        final callData = callSnapshot.data();
+
+        if (callData == null) return;
+
+        if (callData['calleeId'] != currentUser.uid) return;
+
+        if (callData['status'] != 'ringing') return;
+
+        final callerId =
+            callData['callerId']?.toString() ?? '';
+
+        if (callerId.isEmpty) return;
+
+        final callerSnapshot = await _firestore
+            .collection('users')
+            .doc(callerId)
+            .get();
+
+        final callerData = callerSnapshot.data() ?? {};
+
+        final callerName =
+            (callerData['name'] ??
+                    callerData['username'] ??
+                    'کاربر NEDALI')
+                .toString();
+
+        final callerPhoto =
+            callerData['photoUrl']?.toString();
+
+        final videoCall = callData['type'] == 'video';
+
+        await NavigationService.open(
+          IncomingCallScreen(
+            callId: callId,
+            callerId: callerId,
+            callerName: callerName,
+            callerPhoto: callerPhoto,
+            videoCall: videoCall,
+          ),
+        );
+      }
+    } catch (error) {
+      debugPrint('Opening notification failed: $error');
     }
   }
 
@@ -238,6 +314,8 @@ class NotificationService {
     await _foregroundSubscription?.cancel();
     await _openedSubscription?.cancel();
     await _authSubscription?.cancel();
+
+    await _localNotifications.cancelAll();
 
     _tokenSubscription = null;
     _foregroundSubscription = null;
