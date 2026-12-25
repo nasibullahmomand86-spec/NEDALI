@@ -82,6 +82,34 @@ class ChatService {
     );
   }
 
+  Future<void> sendFileMessage({
+    required String conversationId,
+    required Map<String, dynamic> file,
+  }) async {
+    final url = file['url'];
+
+    if (url == null || url.toString().isEmpty) {
+      throw Exception('آدرس فایل معتبر نیست');
+    }
+
+    final fileName = file['fileName']?.toString() ?? 'فایل';
+
+    await _saveMessage(
+      conversationId: conversationId,
+      data: {
+        'text': '',
+        'type': 'file',
+        'mediaUrl': url,
+        'publicId': file['publicId'],
+        'format': file['format'],
+        'bytes': file['bytes'],
+        'fileName': fileName,
+        'mimeType': file['mimeType'],
+      },
+      lastMessage: '📎 $fileName',
+    );
+  }
+
   Future<void> _saveMessage({
     required String conversationId,
     required Map<String, dynamic> data,
