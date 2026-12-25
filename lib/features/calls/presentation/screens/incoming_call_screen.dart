@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'call_screen.dart';
 
-class IncomingCallScreen extends StatelessWidget {
+class IncomingCallScreen extends StatefulWidget {
   final String callId;
   final String callerId;
   final String callerName;
@@ -20,10 +20,50 @@ class IncomingCallScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    const cherry = Color(0xFFE51D65);
-    const background = Color(0xFF230B27);
+  State<IncomingCallScreen> createState() =>
+      _IncomingCallScreenState();
+}
 
+class _IncomingCallScreenState
+    extends State<IncomingCallScreen> {
+  bool _processing = false;
+
+  static const Color cherry = Color(0xFFE51D65);
+  static const Color background = Color(0xFF230B27);
+
+  void _rejectCall() {
+    if (_processing) return;
+
+    setState(() {
+      _processing = true;
+    });
+
+    Navigator.of(context).pop(false);
+  }
+
+  void _acceptCall() {
+    if (_processing) return;
+
+    setState(() {
+      _processing = true;
+    });
+
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => CallScreen(
+          receiverId: widget.callerId,
+          receiverName: widget.callerName,
+          receiverPhoto: widget.callerPhoto,
+          videoCall: widget.videoCall,
+          incoming: true,
+          callId: widget.callId,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: background,
       body: Container(
@@ -56,10 +96,13 @@ class IncomingCallScreen extends StatelessWidget {
               CircleAvatar(
                 radius: 66,
                 backgroundColor: const Color(0xFF7926C9),
-                backgroundImage: callerPhoto != null
-                    ? NetworkImage(callerPhoto!)
-                    : null,
-                child: callerPhoto == null
+                backgroundImage:
+                    widget.callerPhoto != null &&
+                            widget.callerPhoto!.isNotEmpty
+                        ? NetworkImage(widget.callerPhoto!)
+                        : null,
+                child: widget.callerPhoto == null ||
+                        widget.callerPhoto!.isEmpty
                     ? const Icon(
                         Icons.person,
                         color: Colors.white,
@@ -69,7 +112,8 @@ class IncomingCallScreen extends StatelessWidget {
               ),
               const SizedBox(height: 25),
               Text(
-                callerName,
+                widget.callerName,
+                textAlign: TextAlign.center,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 27,
@@ -78,7 +122,7 @@ class IncomingCallScreen extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text(
-                videoCall
+                widget.videoCall
                     ? 'تماس تصویری ورودی'
                     : 'تماس صوتی ورودی',
                 style: const TextStyle(
@@ -87,38 +131,41 @@ class IncomingCallScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 85),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _CallAction(
-                    icon: Icons.call_end,
-                    label: 'رد تماس',
-                    color: const Color(0xFFE53950),
-                    onTap: () {
-                      Navigator.of(context).pop(false);
-                    },
-                  ),
-                  _CallAction(
-                    icon: Icons.call,
-                    label: 'پاسخ',
-                    color: const Color(0xFF22B573),
-                    onTap: () {
-                      Navigator.of(context).pushReplacement(
-                        MaterialPageRoute(
-                          builder: (_) => CallScreen(
-                            receiverId: callerId,
-                            receiverName: callerName,
-                            receiverPhoto: callerPhoto,
-                            videoCall: videoCall,
-                            incoming: true,
-                            callId: callId,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ),
+              if (_processing)
+                const Column(
+                  children: [
+                    CircularProgressIndicator(
+                      color: Color(0xFFFF80B5),
+                    ),
+                    SizedBox(height: 15),
+                    Text(
+                      'لطفاً منتظر بمانید...',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Row(
+                  mainAxisAlignment:
+                      MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _CallAction(
+                      icon: Icons.call_end,
+                      label: 'رد تماس',
+                      color: const Color(0xFFE53950),
+                      onTap: _rejectCall,
+                    ),
+                    _CallAction(
+                      icon: Icons.call,
+                      label: 'پاسخ',
+                      color: const Color(0xFF22B573),
+                      onTap: _acceptCall,
+                    ),
+                  ],
+                ),
             ],
           ),
         ),
