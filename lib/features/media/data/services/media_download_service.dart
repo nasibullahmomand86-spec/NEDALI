@@ -1,5 +1,7 @@
+
 import 'package:dio/dio.dart';
 import 'package:gal/gal.dart';
+import 'package:file_picker/file_picker.dart';
 
 class MediaDownloadService {
   final Dio _dio = Dio();
@@ -11,7 +13,9 @@ class MediaDownloadService {
     try {
       final response = await _dio.get<List<int>>(
         url,
-        options: Options(responseType: ResponseType.bytes),
+        options: Options(
+          responseType: ResponseType.bytes,
+        ),
       );
 
       final bytes = response.data;
@@ -20,18 +24,48 @@ class MediaDownloadService {
         throw Exception('فایل دانلود نشد');
       }
 
-      final isVideo = fileName.toLowerCase().endsWith('.mp4');
+      final extension = fileName
+          .split('.')
+          .last
+          .toLowerCase();
 
-      if (isVideo) {
+      const imageExtensions = [
+        'jpg',
+        'jpeg',
+        'png',
+        'webp',
+        'gif',
+        'bmp',
+      ];
+
+      const videoExtensions = [
+        'mp4',
+        'mov',
+        'm4v',
+        'webm',
+        'avi',
+      ];
+
+      if (imageExtensions.contains(extension)) {
+        await Gal.putImageBytes(
+          bytes,
+          name: fileName,
+        );
+      } else if (videoExtensions.contains(extension)) {
         await Gal.putVideoBytes(
           bytes,
           name: fileName,
         );
       } else {
-        await Gal.putImageBytes(
-          bytes,
-          name: fileName,
+        final savedPath = await FilePicker.platform.saveFile(
+          dialogTitle: 'ذخیره فایل NEDALI',
+          fileName: fileName,
+          bytes: bytes,
         );
+
+        if (savedPath == null) {
+          throw Exception('ذخیره فایل لغو شد');
+        }
       }
     } catch (e) {
       throw Exception('ذخیره فایل ناموفق بود: $e');
