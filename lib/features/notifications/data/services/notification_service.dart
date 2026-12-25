@@ -1,10 +1,12 @@
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 class NotificationService {
   NotificationService._();
@@ -18,30 +20,58 @@ class NotificationService {
   final FirebaseFirestore _firestore =
       FirebaseFirestore.instance;
 
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
+
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _foregroundSubscription;
   StreamSubscription<RemoteMessage>? _openedSubscription;
+  StreamSubscription<User?>? _authSubscription;
 
   bool _initialized = false;
+
+  static const String _channelId = 'nedali_messages';
+  static const String _channelName = 'NEDALI Notifications';
 
   Future<void> initialize() async {
     if (_initialized) return;
 
-    _initialized = true;
-
     try {
+      const androidSettings =
+          AndroidInitializationSettings('@mipmap/ic_launcher');
+
+      const darwinSettings = DarwinInitializationSettings();
+
+      const initializationSettings = InitializationSettings(
+        android: androidSettings,
+        iOS: darwinSettings,
+      );
+
+      await _localNotifications.initialize(
+        initializationSettings,
+        onDidReceiveNotificationResponse: (response) {
+          _handleLocalNotificationTap(response.payload);
+        },
+      );
+
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          _channelId,
+          _channelName,
+          description: 'پیام‌ها و تماس‌های جدید NEDALI',
+          importance: Importance.max,
+        ),
+      );
+
       await _messaging.requestPermission(
         alert: true,
         badge: true,
         sound: true,
       );
-
-      await _saveCurrentToken();
-
-      _tokenSubscription =
-          _messaging.onTokenRefresh.listen((token) {
-        unawaited(_saveToken(token));
-      });
 
       _foregroundSubscription =
           FirebaseMessaging.onMessage.listen(
@@ -53,6 +83,20 @@ class NotificationService {
         _handleNotificationTap,
       );
 
+      _tokenSubscription =
+          _messaging.onTokenRefresh.listen((token) {
+        unawaited(_saveToken(token));
+      });
+
+      _authSubscription =
+          FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user != null) {
+          unawaited(_saveCurrentToken());
+        }
+      });
+
+      await _saveCurrentToken();
+
       final initialMessage =
           await _messaging.getInitialMessage();
 
@@ -60,25 +104,18 @@ class NotificationService {
         _handleNotificationTap(initialMessage);
       }
 
-      FirebaseAuth.instance.authStateChanges().listen(
-        (user) {
-          if (user != null) {
-            unawaited(_saveCurrentToken());
-          }
-        },
-      );
+      _initialized = true;
     } catch (error) {
       debugPrint('Notification initialization error: $error');
-      _initialized = false;
     }
   }
 
   Future<void> _saveCurrentToken() async {
-    final user = FirebaseAuth.instance.currentUser;
-
-    if (user == null) return;
-
     try {
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) return;
+
       final token = await _messaging.getToken();
 
       if (token != null && token.isNotEmpty) {
@@ -107,32 +144,74 @@ class NotificationService {
     }
   }
 
-  void _handleForegroundMessage(RemoteMessage message) {
-    debugPrint(
-      'Foreground notification: ${message.data}',
-    );
+  Future<void> _handleForegroundMessage(
+    RemoteMessage message,
+  ) async {
+    final title = message.notification?.title ??
+        message.data['title'] ??
+        'NEDALI';
 
-    // نمایش اعلان هنگام باز بودن برنامه
-    // در مرحله بعد با اعلان محلی تکمیل می‌شود.
+    final body = message.notification?.body ??
+        message.data['body'] ??
+        'پیام جدید دریافت کردید';
+
+    try {
+      await _localNotifications.show(
+        message.hashCode & 0x7fffffff,
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            _channelId,
+            _channelName,
+            channelDescription: 'پیام‌ها و تماس‌های جدید NEDALI',
+            importance: Importance.max,
+            priority: Priority.high,
+            playSound: true,
+            enableVibration: true,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
+        ),
+        payload: jsonEncode(message.data),
+      );
+    } catch (error) {
+      debugPrint('Showing notification failed: $error');
+    }
   }
 
   void _handleNotificationTap(RemoteMessage message) {
-    final data = message.data;
+    _handleNotificationData(message.data);
+  }
 
-    final type = data['type'];
-    final conversationId = data['conversationId'];
-    final callId = data['callId'];
+  void _handleLocalNotificationTap(String? payload) {
+    if (payload == null || payload.isEmpty) return;
 
-    debugPrint('Notification tapped: $type');
+    try {
+      final data = jsonDecode(payload);
 
-    if (type == 'message' && conversationId != null) {
-      // باز کردن صفحه گفت‌وگو در مرحله بعد
-      debugPrint('Open conversation: $conversationId');
+      if (data is Map<String, dynamic>) {
+        _handleNotificationData(data);
+      }
+    } catch (error) {
+      debugPrint('Notification payload error: $error');
     }
+  }
 
-    if (type == 'incoming_call' && callId != null) {
-      // باز کردن صفحه تماس در مرحله بعد
-      debugPrint('Open incoming call: $callId');
+  void _handleNotificationData(Map<String, dynamic> data) {
+    final type = data['type'];
+
+    if (type == 'message') {
+      debugPrint(
+        'Message notification: ${data['conversationId']}',
+      );
+    } else if (type == 'incoming_call') {
+      debugPrint(
+        'Incoming call notification: ${data['callId']}',
+      );
     }
   }
 
@@ -158,10 +237,12 @@ class NotificationService {
     await _tokenSubscription?.cancel();
     await _foregroundSubscription?.cancel();
     await _openedSubscription?.cancel();
+    await _authSubscription?.cancel();
 
     _tokenSubscription = null;
     _foregroundSubscription = null;
     _openedSubscription = null;
+    _authSubscription = null;
 
     _initialized = false;
   }
