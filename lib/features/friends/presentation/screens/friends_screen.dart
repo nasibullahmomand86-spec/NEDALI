@@ -3,9 +3,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
+import '../../data/services/contact_service.dart';
+import '../../data/services/user_search_service.dart';
 import '../../../chat/data/services/conversation_service.dart';
 import '../../../chat/presentation/screens/chat_screen.dart';
-import '../../data/services/user_search_service.dart';
 
 class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key});
@@ -18,9 +19,14 @@ class _FriendsScreenState extends State<FriendsScreen> {
   final TextEditingController searchController = TextEditingController();
   final UserSearchService searchService = UserSearchService();
   final ConversationService conversationService = ConversationService();
+  final ContactService contactService = ContactService();
 
   List<Map<String, dynamic>> users = [];
+  List<Map<String, dynamic>> contacts = [];
+
   bool loading = false;
+  bool loadingContacts = false;
+  bool showContacts = false;
   String? error;
 
   @override
@@ -42,6 +48,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
     setState(() {
       loading = true;
       error = null;
+      showContacts = false;
     });
 
     try {
@@ -59,6 +66,34 @@ class _FriendsScreenState extends State<FriendsScreen> {
       setState(() {
         loading = false;
         error = 'جستجو ناموفق بود. دوباره تلاش کن.';
+      });
+    }
+  }
+
+  Future<void> loadContacts() async {
+    setState(() {
+      loadingContacts = true;
+      showContacts = true;
+      searchController.clear();
+      users = [];
+      error = null;
+    });
+
+    try {
+      final result = await contactService.getPhoneContacts();
+
+      if (!mounted) return;
+
+      setState(() {
+        contacts = result;
+        loadingContacts = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        loadingContacts = false;
+        error = 'دسترسی به مخاطبین ناموفق بود.';
       });
     }
   }
@@ -107,6 +142,16 @@ class _FriendsScreenState extends State<FriendsScreen> {
             fontWeight: FontWeight.bold,
           ),
         ),
+        actions: [
+          IconButton(
+            onPressed: loadingContacts ? null : loadContacts,
+            icon: const Icon(
+              Icons.contacts_outlined,
+              color: AppColors.raspberry,
+            ),
+            tooltip: 'مخاطبین تلفن',
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -133,13 +178,75 @@ class _FriendsScreenState extends State<FriendsScreen> {
               ),
             ),
           ),
+          if (!showContacts && searchController.text.trim().isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: loadingContacts ? null : loadContacts,
+                  icon: const Icon(Icons.phone_android),
+                  label: const Text('نمایش مخاطبین تلفن'),
+                ),
+              ),
+            ),
           Expanded(
-            child: searchController.text.trim().isEmpty
-                ? _buildRecentContacts(currentUserId)
-                : _buildSearchResults(),
+            child: showContacts
+                ? _buildPhoneContacts()
+                : searchController.text.trim().isEmpty
+                    ? _buildRecentContacts(currentUserId)
+                    : _buildSearchResults(),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildPhoneContacts() {
+    if (loadingContacts) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (error != null) {
+      return Center(
+        child: Text(
+          error!,
+          style: const TextStyle(color: AppColors.error),
+        ),
+      );
+    }
+
+    if (contacts.isEmpty) {
+      return const Center(
+        child: Text(
+          'مخاطبی در تلفن پیدا نشد.',
+          style: TextStyle(color: AppColors.secondaryText),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      itemCount: contacts.length,
+      itemBuilder: (context, index) {
+        final contact = contacts[index];
+        final numbers =
+            List<String>.from(contact['phoneNumbers'] ?? []);
+
+        return ListTile(
+          leading: const CircleAvatar(
+            backgroundColor: AppColors.royalPurple,
+            child: Icon(Icons.person, color: Colors.white),
+          ),
+          title: Text(
+            contact['name']?.toString() ?? 'بدون نام',
+            style: const TextStyle(color: AppColors.text),
+          ),
+          subtitle: Text(
+            numbers.join('\n'),
+            style: const TextStyle(color: AppColors.secondaryText),
+          ),
+        );
+      },
     );
   }
 
@@ -166,7 +273,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
         if (snapshot.hasError) {
           return const Center(
             child: Text(
-              'بارگذاری مخاطبین ناموفق بود',
+              'بارگذاری گفتگوها ناموفق بود',
               style: TextStyle(color: AppColors.secondaryText),
             ),
           );
@@ -209,14 +316,13 @@ class _FriendsScreenState extends State<FriendsScreen> {
               builder: (context, userSnapshot) {
                 final profile = userSnapshot.data?.data();
 
-                final name = profile?['name']?.toString() ?? 'کاربر NEDALI';
+                final name =
+                    profile?['name']?.toString() ?? 'کاربر NEDALI';
                 final username =
                     profile?['username']?.toString() ?? '';
 
                 return ListTile(
-                  onTap: () => openChat({
-                    'uid': otherId,
-                  }),
+                  onTap: () => openChat({'uid': otherId}),
                   leading: const CircleAvatar(
                     backgroundColor: AppColors.royalPurple,
                     child: Icon(Icons.person, color: Colors.white),
