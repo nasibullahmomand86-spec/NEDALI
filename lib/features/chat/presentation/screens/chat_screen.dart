@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:video_player/video_player.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -11,6 +12,7 @@ import '../../data/services/chat_service.dart';
 import '../../data/services/voice_record_service.dart';
 import '../../../media/data/services/cloudinary_service.dart';
 import '../../../media/data/services/media_download_service.dart';
+import '../../../calls/presentation/screens/call_screen.dart';
 import 'group_info_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -38,6 +40,69 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _sending = false;
   bool _downloading = false;
   bool _recording = false;
+  bool _startingCall = false;
+
+  Future<void> _startCall({required bool video}) async {
+    if (_startingCall) return;
+
+    setState(() => _startingCall = true);
+
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('conversations')
+          .doc(widget.conversationId)
+          .get();
+
+      if (!snapshot.exists) {
+        throw Exception('گفتگو پیدا نشد');
+      }
+
+      final data = snapshot.data()!;
+
+      if (data['type'] == 'group') {
+        throw Exception('تماس گروهی هنوز آماده نشده است');
+      }
+
+      final participants = List<String>.from(
+        data['participantIds'] ?? [],
+      );
+
+      final myId = FirebaseAuth.instance.currentUser?.uid;
+
+      if (myId == null) {
+        throw Exception('ابتدا وارد حساب خود شوید');
+      }
+
+      final otherUsers = participants
+          .where((id) => id != myId)
+          .toList();
+
+      if (otherUsers.length != 1) {
+        throw Exception('مخاطب تماس پیدا نشد');
+      }
+
+      final receiverId = otherUsers.first;
+
+      if (!mounted) return;
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CallScreen(
+            receiverId: receiverId,
+            receiverName: widget.title,
+            videoCall: video,
+          ),
+        ),
+      );
+    } catch (e) {
+      _showError('شروع تماس ناموفق بود: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _startingCall = false);
+      }
+    }
+  }
 
   Future<void> _sendMessage() async {
     final text = _controller.text.trim();
@@ -443,6 +508,28 @@ class _ChatScreenState extends State<ChatScreen> {
             ],
           ),
           actions: [
+            if (!isGroup) ...[
+              IconButton(
+                tooltip: 'تماس صوتی',
+                onPressed: _startingCall
+                    ? null
+                    : () => _startCall(video: false),
+                icon: const Icon(
+                  Icons.call,
+                  color: AppColors.raspberry,
+                ),
+              ),
+              IconButton(
+                tooltip: 'تماس تصویری',
+                onPressed: _startingCall
+                    ? null
+                    : () => _startCall(video: true),
+                icon: const Icon(
+                  Icons.videocam,
+                  color: AppColors.raspberry,
+                ),
+              ),
+            ],
             if (isGroup)
               IconButton(
                 tooltip: 'اطلاعات گروه',
