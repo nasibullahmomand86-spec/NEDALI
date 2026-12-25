@@ -94,7 +94,8 @@ service cloud.firestore {
             'text',
             'image',
             'video',
-            'voice'
+            'voice',
+            'file'
           ]
           && request.resource.data.keys().hasOnly([
             'text',
@@ -106,7 +107,9 @@ service cloud.firestore {
             'format',
             'bytes',
             'width',
-            'height'
+            'height',
+            'fileName',
+            'mimeType'
           ])
           && request.resource.data.text is string
           && (
@@ -120,7 +123,8 @@ service cloud.firestore {
               request.resource.data.type in [
                 'image',
                 'video',
-                'voice'
+                'voice',
+                'file'
               ]
               && request.resource.data.text == ''
               && request.resource.data.mediaUrl is string
@@ -130,6 +134,14 @@ service cloud.firestore {
               && request.resource.data.format is string
               && request.resource.data.bytes is int
               && request.resource.data.bytes > 0
+              && (
+                request.resource.data.type != 'file'
+                || (
+                  request.resource.data.fileName is string
+                  && request.resource.data.fileName.size() > 0
+                  && request.resource.data.fileName.size() <= 255
+                )
+              )
             )
           );
 
