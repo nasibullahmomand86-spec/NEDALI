@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../../data/services/call_service.dart';
@@ -60,19 +61,17 @@ class _IncomingCallListenerState
 
           final data = change.doc.data();
 
-          if (data['status'] != 'ringing') {
-            continue;
-          }
+          if (data['status'] != 'ringing') continue;
 
           _handledCalls.add(callId);
 
-          _openIncomingCall(callId, data);
+          unawaited(_openIncomingCall(callId, data));
 
           break;
         }
       },
-      onError: (_) {
-        // خطای موقت اتصال Firestore
+      onError: (error) {
+        debugPrint('Incoming call listener error: $error');
       },
     );
   }
@@ -81,24 +80,18 @@ class _IncomingCallListenerState
     String callId,
     Map<String, dynamic> callData,
   ) async {
-    if (!mounted ||
-        _activeCallId != null ||
-        _openingCall) {
+    if (!mounted || _activeCallId != null || _openingCall) {
       return;
     }
 
     _openingCall = true;
     _activeCallId = callId;
 
-    final callerId = callData['callerId'] as String?;
-    final callType = callData['type'] as String?;
-
     try {
-      if (callerId == null || callerId.isEmpty) {
-        return;
-      }
+      final callerId = callData['callerId']?.toString();
 
-      // پیش از نمایش صفحه بررسی می‌کنیم که تماس هنوز برقرار است.
+      if (callerId == null || callerId.isEmpty) return;
+
       final callSnapshot = await FirebaseFirestore.instance
           .collection('calls')
           .doc(callId)
@@ -110,7 +103,8 @@ class _IncomingCallListenerState
 
       if (latestCall == null ||
           latestCall['status'] != 'ringing' ||
-          latestCall['calleeId'] == null) {
+          latestCall['calleeId'] !=
+              FirebaseAuth.instance.currentUser?.uid) {
         return;
       }
 
@@ -124,12 +118,15 @@ class _IncomingCallListenerState
       final userData = userSnapshot.data() ?? {};
 
       final callerName =
-          userData['name'] as String? ?? 'کاربر NEDALI';
+          (userData['name'] ??
+                  userData['username'] ??
+                  'کاربر NEDALI')
+              .toString();
 
       final callerPhoto =
-          userData['photoUrl'] as String?;
+          userData['photoUrl']?.toString();
 
-      final result = await Navigator.of(context).push<bool>(
+      await Navigator.of(context).push<bool>(
         MaterialPageRoute(
           fullscreenDialog: true,
           builder: (_) => IncomingCallScreen(
@@ -137,16 +134,12 @@ class _IncomingCallListenerState
             callerId: callerId,
             callerName: callerName,
             callerPhoto: callerPhoto,
-            videoCall: callType == 'video',
+            videoCall: latestCall['type'] == 'video',
           ),
         ),
       );
-
-      if (result == false) {
-        await _callService.rejectCall(callId);
-      }
-    } catch (_) {
-      // خطای دریافت اطلاعات یا پایان تماس
+    } catch (error) {
+      debugPrint('Opening incoming call failed: $error');
     } finally {
       _activeCallId = null;
       _openingCall = false;
