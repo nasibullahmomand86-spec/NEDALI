@@ -17,6 +17,8 @@ class ProfileService {
     required String username,
   }) async {
     final uid = _uid;
+    final user = FirebaseAuth.instance.currentUser!;
+
     final cleanName = name.trim();
     final cleanUsername = username.trim().toLowerCase();
 
@@ -26,8 +28,8 @@ class ProfileService {
     }
 
     final userRef = _db.collection('users').doc(uid);
-    final usernameRef =
-        _db.collection('usernames').doc(cleanUsername);
+    final privateRef = _db.collection('user_private').doc(uid);
+    final usernameRef = _db.collection('usernames').doc(cleanUsername);
 
     await _db.runTransaction((transaction) async {
       final usernameSnapshot = await transaction.get(usernameRef);
@@ -49,11 +51,21 @@ class ProfileService {
         userRef,
         {
           'uid': uid,
-          'phoneNumber': FirebaseAuth.instance.currentUser?.phoneNumber,
           'name': cleanName,
           'username': cleanUsername,
           'bio': '',
           'photoUrl': '',
+          'phoneNumber': FieldValue.delete(),
+          'createdAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+
+      transaction.set(
+        privateRef,
+        {
+          'uid': uid,
+          'phoneNumber': user.phoneNumber,
           'createdAt': FieldValue.serverTimestamp(),
         },
         SetOptions(merge: true),
