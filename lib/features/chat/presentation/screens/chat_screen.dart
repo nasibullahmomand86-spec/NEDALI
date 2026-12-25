@@ -1,10 +1,14 @@
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:video_player/video_player.dart';
+import 'package:just_audio/just_audio.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../data/services/chat_service.dart';
+import '../../data/services/voice_record_service.dart';
 import '../../../media/data/services/cloudinary_service.dart';
 import '../../../media/data/services/media_download_service.dart';
 import 'group_info_screen.dart';
@@ -27,10 +31,13 @@ class _ChatScreenState extends State<ChatScreen> {
   final ChatService _chatService = ChatService();
   final CloudinaryService _cloudinaryService = CloudinaryService();
   final MediaDownloadService _downloadService = MediaDownloadService();
+  final VoiceRecordService _voiceRecordService = VoiceRecordService();
+
   final TextEditingController _controller = TextEditingController();
 
   bool _sending = false;
   bool _downloading = false;
+  bool _recording = false;
 
   Future<void> _sendMessage() async {
     final text = _controller.text.trim();
@@ -66,16 +73,54 @@ class _ChatScreenState extends State<ChatScreen> {
         conversationId: widget.conversationId,
         media: media,
       );
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('رسانه با موفقیت ارسال شد ❤️'),
-          ),
-        );
-      }
     } catch (e) {
       _showError('آپلود یا ارسال رسانه ناموفق بود: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _startVoiceRecording() async {
+    if (_sending || _recording) return;
+
+    try {
+      await _voiceRecordService.startRecording();
+
+      if (mounted) {
+        setState(() => _recording = true);
+      }
+    } catch (e) {
+      _showError('شروع ضبط صدا ناموفق بود: $e');
+    }
+  }
+
+  Future<void> _stopAndSendVoice() async {
+    if (!_recording || _sending) return;
+
+    setState(() {
+      _recording = false;
+      _sending = true;
+    });
+
+    try {
+      final path = await _voiceRecordService.stopRecording();
+
+      if (path == null || !await File(path).exists()) {
+        throw Exception('فایل ضبط‌شده پیدا نشد');
+      }
+
+      final audio = await _cloudinaryService.uploadAudio(path);
+
+      await _chatService.sendVoiceMessage(
+        conversationId: widget.conversationId,
+        audio: audio,
+      );
+
+      try {
+        await File(path).delete();
+      } catch (_) {}
+    } catch (e) {
+      _showError('ارسال پیام صوتی ناموفق بود: $e');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -113,7 +158,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('فایل با موفقیت در گالری ذخیره شد ❤️'),
+            content: Text('فایل ذخیره شد'),
           ),
         );
       }
@@ -126,6 +171,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showError(String message) {
     if (!mounted) return;
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
     );
@@ -195,6 +241,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (url.isEmpty) return const SizedBox.shrink();
 
+    if (type == 'voice') {
+      return VoiceMessagePlayer(url: url);
+    }
+
     Widget mediaWidget;
 
     if (type == 'image') {
@@ -206,10 +256,13 @@ class _ChatScreenState extends State<ChatScreen> {
           fit: BoxFit.cover,
           loadingBuilder: (context, child, progress) {
             if (progress == null) return child;
+
             return const SizedBox(
               width: 240,
               height: 170,
-              child: Center(child: CircularProgressIndicator()),
+              child: Center(
+                child: CircularProgressIndicator(),
+              ),
             );
           },
           errorBuilder: (context, error, stackTrace) {
@@ -230,7 +283,6 @@ class _ChatScreenState extends State<ChatScreen> {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         mediaWidget,
-        const SizedBox(height: 5),
         TextButton.icon(
           onPressed: _downloading
               ? null
@@ -262,8 +314,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ? data?['name']?.toString() ?? 'گروه'
             : widget.title;
 
-        final members =
-            data?['participantIds'] as List? ?? [];
+        final members = data?['participantIds'] as List? ?? [];
 
         return AppBar(
           title: Column(
@@ -308,6 +359,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     _controller.dispose();
+    _voiceRecordService.dispose();
     super.dispose();
   }
 
@@ -363,7 +415,6 @@ class _ChatScreenState extends State<ChatScreen> {
                         data['senderId'] == _chatService.currentUserId;
 
                     final type = data['type']?.toString() ?? 'text';
-
                     final timestamp = data['createdAt'];
 
                     final time = timestamp is Timestamp
@@ -400,7 +451,9 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            if (type == 'image' || type == 'video')
+                            if (type == 'image' ||
+                                type == 'video' ||
+                                type == 'voice')
                               _buildMessageMedia(data),
                             if (type == 'text')
                               Text(
@@ -438,7 +491,9 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Row(
               children: [
                 IconButton(
-                  onPressed: _sending ? null : _showMediaOptions,
+                  onPressed: _sending || _recording
+                      ? null
+                      : _showMediaOptions,
                   icon: const Icon(
                     Icons.add_circle,
                     color: AppColors.raspberry,
@@ -446,31 +501,58 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    style: const TextStyle(color: AppColors.text),
-                    decoration: InputDecoration(
-                      hintText: 'پیام خود را بنویسید...',
-                      filled: true,
-                      fillColor: AppColors.background,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(25),
+                  child: _recording
+                      ? const Text(
+                          'در حال ضبط پیام صوتی...',
+                          style: TextStyle(
+                            color: AppColors.raspberry,
+                          ),
+                        )
+                      : TextField(
+                          controller: _controller,
+                          style: const TextStyle(
+                            color: AppColors.text,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'پیام خود را بنویسید...',
+                            filled: true,
+                            fillColor: AppColors.background,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(25),
+                            ),
+                          ),
+                          onSubmitted: (_) => _sendMessage(),
+                        ),
+                ),
+                const SizedBox(width: 8),
+                if (_controller.text.trim().isNotEmpty && !_recording)
+                  CircleAvatar(
+                    backgroundColor: AppColors.cherry,
+                    child: IconButton(
+                      onPressed: _sending ? null : _sendMessage,
+                      icon: const Icon(
+                        Icons.send,
+                        color: Colors.white,
                       ),
                     ),
-                    onSubmitted: (_) => _sendMessage(),
-                  ),
-                ),
-                const SizedBox(width: 9),
-                CircleAvatar(
-                  backgroundColor: AppColors.cherry,
-                  child: IconButton(
-                    onPressed: _sending ? null : _sendMessage,
-                    icon: const Icon(
-                      Icons.send,
-                      color: Colors.white,
+                  )
+                else
+                  CircleAvatar(
+                    backgroundColor: _recording
+                        ? AppColors.raspberry
+                        : AppColors.cherry,
+                    child: IconButton(
+                      onPressed: _sending
+                          ? null
+                          : _recording
+                              ? _stopAndSendVoice
+                              : _startVoiceRecording,
+                      icon: Icon(
+                        _recording ? Icons.stop : Icons.mic,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
           ),
@@ -479,6 +561,165 @@ class _ChatScreenState extends State<ChatScreen> {
               color: AppColors.raspberry,
               backgroundColor: AppColors.surface,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class VoiceMessagePlayer extends StatefulWidget {
+  final String url;
+
+  const VoiceMessagePlayer({
+    super.key,
+    required this.url,
+  });
+
+  @override
+  State<VoiceMessagePlayer> createState() =>
+      _VoiceMessagePlayerState();
+}
+
+class _VoiceMessagePlayerState extends State<VoiceMessagePlayer> {
+  late final AudioPlayer _player;
+  bool _loading = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _player = AudioPlayer();
+    _loadAudio();
+  }
+
+  Future<void> _loadAudio() async {
+    try {
+      await _player.setUrl(widget.url);
+
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
+    }
+  }
+
+  String _formatDuration(Duration duration) {
+    final minutes = duration.inMinutes;
+    final seconds = duration.inSeconds.remainder(60);
+
+    return '$minutes:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return const Text(
+        'پخش پیام صوتی ممکن نیست',
+        style: TextStyle(color: AppColors.text),
+      );
+    }
+
+    if (_loading) {
+      return const SizedBox(
+        width: 220,
+        height: 55,
+        child: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: 230,
+      child: Row(
+        children: [
+          StreamBuilder<PlayerState>(
+            stream: _player.playerStateStream,
+            builder: (context, snapshot) {
+              final playing = snapshot.data?.playing ?? false;
+
+              return IconButton(
+                onPressed: () {
+                  if (playing) {
+                    _player.pause();
+                  } else {
+                    _player.play();
+                  }
+                },
+                icon: Icon(
+                  playing
+                      ? Icons.pause_circle_filled
+                      : Icons.play_circle_fill,
+                  color: AppColors.raspberry,
+                  size: 38,
+                ),
+              );
+            },
+          ),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StreamBuilder<Duration>(
+                  stream: _player.positionStream,
+                  builder: (context, snapshot) {
+                    final position =
+                        snapshot.data ?? Duration.zero;
+
+                    final duration =
+                        _player.duration ?? Duration.zero;
+
+                    final max = duration.inMilliseconds > 0
+                        ? duration.inMilliseconds.toDouble()
+                        : 1.0;
+
+                    return Slider(
+                      value: position.inMilliseconds
+                          .toDouble()
+                          .clamp(0.0, max),
+                      max: max,
+                      activeColor: AppColors.raspberry,
+                      onChanged: (value) {
+                        _player.seek(
+                          Duration(milliseconds: value.toInt()),
+                        );
+                      },
+                    );
+                  },
+                ),
+                StreamBuilder<Duration>(
+                  stream: _player.positionStream,
+                  builder: (context, snapshot) {
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        _formatDuration(
+                          snapshot.data ?? Duration.zero,
+                        ),
+                        style: const TextStyle(
+                          color: AppColors.secondaryText,
+                          fontSize: 10,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
