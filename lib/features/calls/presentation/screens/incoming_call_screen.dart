@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../data/services/call_service.dart';
 import 'call_screen.dart';
 
 class IncomingCallScreen extends StatefulWidget {
@@ -31,14 +32,33 @@ class _IncomingCallScreenState
   static const Color cherry = Color(0xFFE51D65);
   static const Color background = Color(0xFF230B27);
 
-  void _rejectCall() {
+  Future<void> _rejectCall() async {
     if (_processing) return;
 
     setState(() {
       _processing = true;
     });
 
-    Navigator.of(context).pop(false);
+    try {
+      await CallService().rejectCall(widget.callId);
+
+      if (!mounted) return;
+
+      Navigator.of(context).pop(false);
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _processing = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('رد تماس انجام نشد. دوباره تلاش کنید.'),
+          backgroundColor: cherry,
+        ),
+      );
+    }
   }
 
   void _acceptCall() {
