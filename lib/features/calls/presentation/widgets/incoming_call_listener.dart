@@ -1,10 +1,10 @@
-
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/navigation/navigation_service.dart';
 import '../../data/services/call_service.dart';
 import '../screens/incoming_call_screen.dart';
 
@@ -28,8 +28,6 @@ class _IncomingCallListenerState
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
       _subscription;
 
-  String? _activeCallId;
-
   final Set<String> _handledCalls = {};
 
   bool _openingCall = false;
@@ -41,9 +39,7 @@ class _IncomingCallListenerState
   }
 
   void _listenForCalls() {
-    _subscription = _callService
-        .watchIncomingCalls()
-        .listen(
+    _subscription = _callService.watchIncomingCalls().listen(
       (snapshot) {
         if (!mounted || _openingCall) return;
 
@@ -54,10 +50,7 @@ class _IncomingCallListenerState
 
           final callId = change.doc.id;
 
-          if (_handledCalls.contains(callId) ||
-              _activeCallId != null) {
-            continue;
-          }
+          if (_handledCalls.contains(callId)) continue;
 
           final data = change.doc.data();
 
@@ -80,12 +73,9 @@ class _IncomingCallListenerState
     String callId,
     Map<String, dynamic> callData,
   ) async {
-    if (!mounted || _activeCallId != null || _openingCall) {
-      return;
-    }
+    if (!mounted || _openingCall) return;
 
     _openingCall = true;
-    _activeCallId = callId;
 
     try {
       final callerId = callData['callerId']?.toString();
@@ -101,10 +91,12 @@ class _IncomingCallListenerState
 
       final latestCall = callSnapshot.data();
 
-      if (latestCall == null ||
-          latestCall['status'] != 'ringing' ||
-          latestCall['calleeId'] !=
-              FirebaseAuth.instance.currentUser?.uid) {
+      if (latestCall == null) return;
+
+      if (latestCall['status'] != 'ringing') return;
+
+      if (latestCall['calleeId'] !=
+          FirebaseAuth.instance.currentUser?.uid) {
         return;
       }
 
@@ -117,31 +109,27 @@ class _IncomingCallListenerState
 
       final userData = userSnapshot.data() ?? {};
 
-      final callerName =
-          (userData['name'] ??
-                  userData['username'] ??
-                  'کاربر NEDALI')
-              .toString();
+      final callerName = (
+        userData['name'] ??
+        userData['username'] ??
+        'کاربر NEDALI'
+      ).toString();
 
-      final callerPhoto =
-          userData['photoUrl']?.toString();
+      final callerPhoto = userData['photoUrl']?.toString();
 
-      await Navigator.of(context).push<bool>(
-        MaterialPageRoute(
-          fullscreenDialog: true,
-          builder: (_) => IncomingCallScreen(
-            callId: callId,
-            callerId: callerId,
-            callerName: callerName,
-            callerPhoto: callerPhoto,
-            videoCall: latestCall['type'] == 'video',
-          ),
+      await NavigationService.openIncomingCall(
+        callId,
+        IncomingCallScreen(
+          callId: callId,
+          callerId: callerId,
+          callerName: callerName,
+          callerPhoto: callerPhoto,
+          videoCall: latestCall['type'] == 'video',
         ),
       );
     } catch (error) {
       debugPrint('Opening incoming call failed: $error');
     } finally {
-      _activeCallId = null;
       _openingCall = false;
     }
   }
