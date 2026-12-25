@@ -7,6 +7,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../data/services/chat_service.dart';
 import '../../../media/data/services/cloudinary_service.dart';
 import '../../../media/data/services/media_download_service.dart';
+import 'group_info_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final String conversationId;
@@ -68,7 +69,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('رسانه با موفقیت ارسال شد ❤️')),
+          const SnackBar(
+            content: Text('رسانه با موفقیت ارسال شد ❤️'),
+          ),
         );
       }
     } catch (e) {
@@ -245,6 +248,63 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Widget _buildAppBar() {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('conversations')
+          .doc(widget.conversationId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final data = snapshot.data?.data();
+        final isGroup = data?['type'] == 'group';
+
+        final title = isGroup
+            ? data?['name']?.toString() ?? 'گروه'
+            : widget.title;
+
+        final members =
+            data?['participantIds'] as List? ?? [];
+
+        return AppBar(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title),
+              if (isGroup)
+                Text(
+                  '${members.length} عضو',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: AppColors.secondaryText,
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            if (isGroup)
+              IconButton(
+                tooltip: 'اطلاعات گروه',
+                icon: const Icon(
+                  Icons.info_outline,
+                  color: AppColors.raspberry,
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => GroupInfoScreen(
+                        groupId: widget.conversationId,
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -255,9 +315,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(
-        title: Text(widget.title),
-      ),
+      appBar: _buildAppBar(),
       body: Column(
         children: [
           Expanded(
@@ -268,7 +326,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   return const Center(
                     child: Text(
                       'خطا در دریافت پیام‌ها',
-                      style: TextStyle(color: AppColors.secondaryText),
+                      style: TextStyle(
+                        color: AppColors.secondaryText,
+                      ),
                     ),
                   );
                 }
@@ -285,7 +345,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   return const Center(
                     child: Text(
                       'گفتگوی خود را آغاز کنید 🍒',
-                      style: TextStyle(color: AppColors.secondaryText),
+                      style: TextStyle(
+                        color: AppColors.secondaryText,
+                      ),
                     ),
                   );
                 }
@@ -296,11 +358,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final data = messages[index].data();
+
                     final isMe =
                         data['senderId'] == _chatService.currentUserId;
+
                     final type = data['type']?.toString() ?? 'text';
 
                     final timestamp = data['createdAt'];
+
                     final time = timestamp is Timestamp
                         ? TimeOfDay.fromDateTime(
                             timestamp.toDate(),
@@ -312,7 +377,9 @@ class _ChatScreenState extends State<ChatScreen> {
                           ? Alignment.centerRight
                           : Alignment.centerLeft,
                       child: Container(
-                        constraints: const BoxConstraints(maxWidth: 280),
+                        constraints: const BoxConstraints(
+                          maxWidth: 280,
+                        ),
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
@@ -326,7 +393,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               : null,
                           color: isMe ? null : AppColors.surface,
                           borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: AppColors.border),
+                          border: Border.all(
+                            color: AppColors.border,
+                          ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -425,7 +494,8 @@ class InlineVideoPlayer extends StatefulWidget {
   });
 
   @override
-  State<InlineVideoPlayer> createState() => _InlineVideoPlayerState();
+  State<InlineVideoPlayer> createState() =>
+      _InlineVideoPlayerState();
 }
 
 class _InlineVideoPlayerState extends State<InlineVideoPlayer> {
@@ -436,15 +506,18 @@ class _InlineVideoPlayerState extends State<InlineVideoPlayer> {
   @override
   void initState() {
     super.initState();
+
     _controller = VideoPlayerController.networkUrl(
       Uri.parse(widget.url),
     );
+
     _initialize();
   }
 
   Future<void> _initialize() async {
     try {
       await _controller.initialize();
+
       if (mounted) {
         setState(() => _initialized = true);
       }
