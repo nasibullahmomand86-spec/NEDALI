@@ -3,6 +3,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 
+import 'core/navigation/navigation_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/screens/auth_gate.dart';
 import 'features/notifications/data/services/notification_service.dart';
@@ -23,9 +24,9 @@ Future<void> main() async {
     firebaseMessagingBackgroundHandler,
   );
 
-  await NotificationService.instance.initialize();
-
   runApp(const NedaliApp());
+
+  await NotificationService.instance.initialize();
 }
 
 class NedaliApp extends StatelessWidget {
@@ -34,6 +35,7 @@ class NedaliApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: NavigationService.navigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'NEDALI',
       theme: AppTheme.light,
