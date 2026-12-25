@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -15,9 +17,26 @@ class CallService {
 
   String? _currentCallId;
 
+  bool _isCaller = false;
+  bool _remoteDescriptionSet = false;
+  bool _answerApplied = false;
+  bool _isDisposing = false;
+
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+      _callSubscription;
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+      _candidateSubscription;
+
+  final List<RTCIceCandidate> _pendingCandidates = [];
+
   String? get currentCallId => _currentCallId;
+
   MediaStream? get localStream => _localStream;
+
   MediaStream? get remoteStream => _remoteStream;
+
+  bool get isInCall => _peerConnection != null;
 
   String get _myId {
     final user = _auth.currentUser;
@@ -54,19 +73,24 @@ class CallService {
 
     _peerConnection!.onIceCandidate = (candidate) async {
       if (candidate.candidate == null ||
-          _currentCallId == null) {
+          _currentCallId == null ||
+          _isDisposing) {
         return;
       }
 
-      final call = _callRef(_currentCallId!);
+      try {
+        final call = _callRef(_currentCallId!);
 
-      final collection = call.collection(
-        _isCaller
-            ? 'callerCandidates'
-            : 'calleeCandidates',
-      );
+        final collection = call.collection(
+          _isCaller
+              ? 'callerCandidates'
+              : 'calleeCandidates',
+        );
 
-      await collection.add(candidate.toMap());
+        await collection.add(candidate.toMap());
+      } catch (_) {
+        // خطای موقت شبکه یا پایان تماس
+      }
     };
 
     _peerConnection!.onTrack = (event) {
@@ -75,7 +99,8 @@ class CallService {
       }
     };
 
-    _localStream = await navigator.mediaDevices.getUserMedia({
+    _localStream =
+        await navigator.mediaDevices.getUserMedia({
       'audio': true,
       'video': video
           ? {
@@ -92,8 +117,6 @@ class CallService {
     }
   }
 
-  bool _isCaller = false;
-
   Future<String> startCall({
     required String receiverId,
     required bool video,
@@ -102,7 +125,11 @@ class CallService {
       throw Exception('نمی‌توانید به خودتان زنگ بزنید');
     }
 
+    await dispose();
+
     _isCaller = true;
+    _remoteDescriptionSet = false;
+    _answerApplied = false;
 
     await _createPeerConnection(video: video);
 
@@ -125,6 +152,7 @@ class CallService {
     });
 
     _listenForAnswer(call.id);
+
     _listenForRemoteCandidates(
       call.id,
       'calleeCandidates',
@@ -134,37 +162,61 @@ class CallService {
   }
 
   void _listenForAnswer(String callId) {
-    _callRef(callId).snapshots().listen((snapshot) async {
-      if (!snapshot.exists) return;
+    _callSubscription?.cancel();
 
-      final data = snapshot.data();
-
-      if (data == null) return;
-
-      final answer = data['answer'];
-
-      if (answer != null &&
-          _peerConnection != null) {
-        final description = await _peerConnection!
-            .getRemoteDescription();
-
-        if (description == null) {
-          await _peerConnection!.setRemoteDescription(
-            RTCSessionDescription(
-              answer['sdp'],
-              answer['type'],
-            ),
-          );
+    _callSubscription =
+        _callRef(callId).snapshots().listen(
+      (snapshot) async {
+        if (!snapshot.exists || _isDisposing) {
+          return;
         }
-      }
-    });
+
+        final data = snapshot.data();
+
+        if (data == null) return;
+
+        final status = data['status'];
+
+        if (status == 'ended' || status == 'rejected') {
+          await dispose();
+          return;
+        }
+
+        final answer = data['answer'];
+
+        if (answer != null &&
+            !_answerApplied &&
+            _peerConnection != null) {
+          try {
+            await _peerConnection!.setRemoteDescription(
+              RTCSessionDescription(
+                answer['sdp'],
+                answer['type'],
+              ),
+            );
+
+            _answerApplied = true;
+            _remoteDescriptionSet = true;
+
+            await _flushPendingCandidates();
+          } catch (_) {
+            // امکان تلاش مجدد با تغییر بعدی سند
+          }
+        }
+      },
+      onError: (_) {},
+    );
   }
 
   Future<void> acceptCall(String callId) async {
+    await dispose();
+
     _isCaller = false;
     _currentCallId = callId;
+    _remoteDescriptionSet = false;
 
     final call = _callRef(callId);
+
     final snapshot = await call.get();
 
     if (!snapshot.exists) {
@@ -191,6 +243,10 @@ class CallService {
       ),
     );
 
+    _remoteDescriptionSet = true;
+
+    await _flushPendingCandidates();
+
     _listenForRemoteCandidates(
       callId,
       'callerCandidates',
@@ -205,36 +261,104 @@ class CallService {
       'status': 'accepted',
       'acceptedAt': FieldValue.serverTimestamp(),
     });
+
+    _watchCallStatus(callId);
   }
 
   void _listenForRemoteCandidates(
     String callId,
     String collectionName,
   ) {
-    _callRef(callId)
+    _candidateSubscription?.cancel();
+
+    _candidateSubscription = _callRef(callId)
         .collection(collectionName)
         .snapshots()
-        .listen((snapshot) async {
-      for (final change in snapshot.docChanges) {
-        if (change.type != DocumentChangeType.added) {
-          continue;
+        .listen(
+      (snapshot) async {
+        for (final change in snapshot.docChanges) {
+          if (change.type != DocumentChangeType.added ||
+              _isDisposing) {
+            continue;
+          }
+
+          final data = change.doc.data();
+
+          if (data == null) continue;
+
+          final candidateValue = data['candidate'];
+
+          if (candidateValue is! String ||
+              candidateValue.isEmpty) {
+            continue;
+          }
+
+          final candidate = RTCIceCandidate(
+            candidateValue,
+            data['sdpMid'] as String?,
+            (data['sdpMLineIndex'] as num?)?.toInt(),
+          );
+
+          if (!_remoteDescriptionSet) {
+            _pendingCandidates.add(candidate);
+          } else {
+            await _addCandidate(candidate);
+          }
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  Future<void> _flushPendingCandidates() async {
+    if (!_remoteDescriptionSet ||
+        _peerConnection == null) {
+      return;
+    }
+
+    final candidates = List<RTCIceCandidate>.from(
+      _pendingCandidates,
+    );
+
+    _pendingCandidates.clear();
+
+    for (final candidate in candidates) {
+      await _addCandidate(candidate);
+    }
+  }
+
+  Future<void> _addCandidate(
+    RTCIceCandidate candidate,
+  ) async {
+    if (_peerConnection == null || _isDisposing) {
+      return;
+    }
+
+    try {
+      await _peerConnection!.addCandidate(candidate);
+    } catch (_) {
+      // خطای احتمالی ICE
+    }
+  }
+
+  void _watchCallStatus(String callId) {
+    _callSubscription?.cancel();
+
+    _callSubscription =
+        _callRef(callId).snapshots().listen(
+      (snapshot) async {
+        if (!snapshot.exists || _isDisposing) {
+          return;
         }
 
-        final data = change.doc.data();
+        final status = snapshot.data()?['status'];
 
-        if (data == null || _peerConnection == null) {
-          continue;
+        if (status == 'ended' || status == 'rejected') {
+          await dispose();
         }
-
-        await _peerConnection!.addCandidate(
-          RTCIceCandidate(
-            data['candidate'],
-            data['sdpMid'],
-            data['sdpMLineIndex'],
-          ),
-        );
-      }
-    });
+      },
+      onError: (_) {},
+    );
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>>
@@ -248,6 +372,7 @@ class CallService {
 
   Future<void> rejectCall(String callId) async {
     final call = _callRef(callId);
+
     final snapshot = await call.get();
 
     if (!snapshot.exists) return;
@@ -259,20 +384,9 @@ class CallService {
       throw Exception('اجازه ردکردن این تماس را ندارید');
     }
 
-    await call.update({
-      'status': 'rejected',
-      'endedAt': FieldValue.serverTimestamp(),
-    });
-
-    await dispose();
-  }
-
-  Future<void> endCall() async {
-    final callId = _currentCallId;
-
-    if (callId != null) {
-      await _callRef(callId).update({
-        'status': 'ended',
+    if (data['status'] == 'ringing') {
+      await call.update({
+        'status': 'rejected',
         'endedAt': FieldValue.serverTimestamp(),
       });
     }
@@ -280,14 +394,63 @@ class CallService {
     await dispose();
   }
 
-  Future<void> dispose() async {
-    await _localStream?.dispose();
-    await _remoteStream?.dispose();
-    await _peerConnection?.close();
+  Future<void> endCall() async {
+    final callId = _currentCallId;
 
-    _localStream = null;
-    _remoteStream = null;
-    _peerConnection = null;
-    _currentCallId = null;
+    try {
+      if (callId != null) {
+        final call = _callRef(callId);
+
+        final snapshot = await call.get();
+
+        if (snapshot.exists) {
+          final data = snapshot.data()!;
+
+          if (data['callerId'] == _myId ||
+              data['calleeId'] == _myId) {
+            if (data['status'] == 'ringing' ||
+                data['status'] == 'accepted') {
+              await call.update({
+                'status': 'ended',
+                'endedAt': FieldValue.serverTimestamp(),
+              });
+            }
+          }
+        }
+      }
+    } finally {
+      await dispose();
+    }
+  }
+
+  Future<void> dispose() async {
+    if (_isDisposing) return;
+
+    _isDisposing = true;
+
+    try {
+      await _callSubscription?.cancel();
+      await _candidateSubscription?.cancel();
+
+      _callSubscription = null;
+      _candidateSubscription = null;
+
+      _pendingCandidates.clear();
+
+      await _localStream?.dispose();
+      await _remoteStream?.dispose();
+
+      await _peerConnection?.close();
+
+      _localStream = null;
+      _remoteStream = null;
+      _peerConnection = null;
+      _currentCallId = null;
+
+      _remoteDescriptionSet = false;
+      _answerApplied = false;
+    } finally {
+      _isDisposing = false;
+    }
   }
 }
