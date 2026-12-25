@@ -21,6 +21,7 @@ class CallService {
   bool _remoteDescriptionSet = false;
   bool _answerApplied = false;
   bool _isDisposing = false;
+  bool _processingAnswer = false;
 
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
       _callSubscription;
@@ -71,8 +72,11 @@ class CallService {
       configuration,
     );
 
-    _peerConnection!.onIceCandidate = (candidate) async {
+    final connection = _peerConnection!;
+
+    connection.onIceCandidate = (candidate) async {
       if (candidate.candidate == null ||
+          candidate.candidate!.isEmpty ||
           _currentCallId == null ||
           _isDisposing) {
         return;
@@ -87,13 +91,19 @@ class CallService {
               : 'calleeCandidates',
         );
 
-        await collection.add(candidate.toMap());
+        await collection.add({
+          'candidate': candidate.candidate,
+          'sdpMid': candidate.sdpMid,
+          'sdpMLineIndex': candidate.sdpMLineIndex,
+        });
       } catch (_) {
         // خطای موقت شبکه یا پایان تماس
       }
     };
 
-    _peerConnection!.onTrack = (event) {
+    connection.onTrack = (event) {
+      if (_isDisposing) return;
+
       if (event.streams.isNotEmpty) {
         _remoteStream = event.streams.first;
       }
@@ -110,7 +120,7 @@ class CallService {
     });
 
     for (final track in _localStream!.getTracks()) {
-      await _peerConnection!.addTrack(
+      await connection.addTrack(
         track,
         _localStream!,
       );
@@ -121,6 +131,10 @@ class CallService {
     required String receiverId,
     required bool video,
   }) async {
+    if (receiverId.isEmpty) {
+      throw Exception('شناسه مخاطب معتبر نیست');
+    }
+
     if (receiverId == _myId) {
       throw Exception('نمی‌توانید به خودتان زنگ بزنید');
     }
@@ -130,35 +144,58 @@ class CallService {
     _isCaller = true;
     _remoteDescriptionSet = false;
     _answerApplied = false;
+    _processingAnswer = false;
 
-    await _createPeerConnection(video: video);
+    try {
+      await _createPeerConnection(video: video);
 
-    final call = _firestore.collection('calls').doc();
+      final call = _firestore.collection('calls').doc();
 
-    _currentCallId = call.id;
+      _currentCallId = call.id;
 
-    final offer = await _peerConnection!.createOffer();
+      final offer = await _peerConnection!.createOffer();
 
-    await _peerConnection!.setLocalDescription(offer);
+      // ابتدا سند تماس ایجاد می‌شود تا هنگام تولید ICE
+      // قوانین Firestore اجازه ثبت نامزدها را بدهند.
+      await call.set({
+        'callerId': _myId,
+        'calleeId': receiverId,
+        'type': video ? 'video' : 'audio',
+        'status': 'ringing',
+        'offer': {
+          'sdp': offer.sdp,
+          'type': offer.type,
+        },
+        'answer': null,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
 
-    await call.set({
-      'callerId': _myId,
-      'calleeId': receiverId,
-      'type': video ? 'video' : 'audio',
-      'status': 'ringing',
-      'offer': offer.toMap(),
-      'answer': null,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+      await _peerConnection!.setLocalDescription(offer);
 
-    _listenForAnswer(call.id);
+      _listenForAnswer(call.id);
 
-    _listenForRemoteCandidates(
-      call.id,
-      'calleeCandidates',
-    );
+      _listenForRemoteCandidates(
+        call.id,
+        'calleeCandidates',
+      );
 
-    return call.id;
+      return call.id;
+    } catch (e) {
+      final callId = _currentCallId;
+
+      if (callId != null) {
+        try {
+          await _callRef(callId).update({
+            'status': 'ended',
+            'endedAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {}
+      }
+
+      await dispose();
+
+      throw Exception('شروع تماس ناموفق بود: $e');
+    }
   }
 
   void _listenForAnswer(String callId) {
@@ -184,14 +221,17 @@ class CallService {
 
         final answer = data['answer'];
 
-        if (answer != null &&
+        if (answer is Map &&
             !_answerApplied &&
+            !_processingAnswer &&
             _peerConnection != null) {
+          _processingAnswer = true;
+
           try {
             await _peerConnection!.setRemoteDescription(
               RTCSessionDescription(
-                answer['sdp'],
-                answer['type'],
+                answer['sdp'] as String?,
+                answer['type'] as String?,
               ),
             );
 
@@ -200,7 +240,9 @@ class CallService {
 
             await _flushPendingCandidates();
           } catch (_) {
-            // امکان تلاش مجدد با تغییر بعدی سند
+            // در صورت خطا امکان تلاش مجدد وجود دارد.
+          } finally {
+            _processingAnswer = false;
           }
         }
       },
@@ -214,55 +256,74 @@ class CallService {
     _isCaller = false;
     _currentCallId = callId;
     _remoteDescriptionSet = false;
+    _answerApplied = false;
 
-    final call = _callRef(callId);
+    try {
+      final call = _callRef(callId);
 
-    final snapshot = await call.get();
+      final snapshot = await call.get();
 
-    if (!snapshot.exists) {
-      throw Exception('تماس پیدا نشد');
+      if (!snapshot.exists) {
+        throw Exception('تماس پیدا نشد');
+      }
+
+      final data = snapshot.data();
+
+      if (data == null) {
+        throw Exception('اطلاعات تماس موجود نیست');
+      }
+
+      if (data['calleeId'] != _myId ||
+          data['status'] != 'ringing') {
+        throw Exception('این تماس قابل پاسخ‌دادن نیست');
+      }
+
+      final video = data['type'] == 'video';
+      final offer = data['offer'];
+
+      if (offer is! Map ||
+          offer['sdp'] == null ||
+          offer['type'] == null) {
+        throw Exception('اطلاعات تماس نامعتبر است');
+      }
+
+      await _createPeerConnection(video: video);
+
+      await _peerConnection!.setRemoteDescription(
+        RTCSessionDescription(
+          offer['sdp'] as String?,
+          offer['type'] as String?,
+        ),
+      );
+
+      _remoteDescriptionSet = true;
+
+      await _flushPendingCandidates();
+
+      _listenForRemoteCandidates(
+        callId,
+        'callerCandidates',
+      );
+
+      final answer = await _peerConnection!.createAnswer();
+
+      await _peerConnection!.setLocalDescription(answer);
+
+      await call.update({
+        'answer': {
+          'sdp': answer.sdp,
+          'type': answer.type,
+        },
+        'status': 'accepted',
+        'acceptedAt': FieldValue.serverTimestamp(),
+      });
+
+      _watchCallStatus(callId);
+    } catch (e) {
+      await dispose();
+
+      throw Exception('پاسخ به تماس ناموفق بود: $e');
     }
-
-    final data = snapshot.data()!;
-
-    if (data['calleeId'] != _myId ||
-        data['status'] != 'ringing') {
-      throw Exception('این تماس قابل پاسخ‌دادن نیست');
-    }
-
-    final video = data['type'] == 'video';
-
-    await _createPeerConnection(video: video);
-
-    final offer = data['offer'];
-
-    await _peerConnection!.setRemoteDescription(
-      RTCSessionDescription(
-        offer['sdp'],
-        offer['type'],
-      ),
-    );
-
-    _remoteDescriptionSet = true;
-
-    await _flushPendingCandidates();
-
-    _listenForRemoteCandidates(
-      callId,
-      'callerCandidates',
-    );
-
-    final answer = await _peerConnection!.createAnswer();
-
-    await _peerConnection!.setLocalDescription(answer);
-
-    await call.update({
-      'answer': answer.toMap(),
-      'status': 'accepted',
-      'acceptedAt': FieldValue.serverTimestamp(),
-    });
-
-    _watchCallStatus(callId);
   }
 
   void _listenForRemoteCandidates(
@@ -373,25 +434,29 @@ class CallService {
   Future<void> rejectCall(String callId) async {
     final call = _callRef(callId);
 
-    final snapshot = await call.get();
+    try {
+      final snapshot = await call.get();
 
-    if (!snapshot.exists) return;
+      if (!snapshot.exists) return;
 
-    final data = snapshot.data()!;
+      final data = snapshot.data();
 
-    if (data['callerId'] != _myId &&
-        data['calleeId'] != _myId) {
-      throw Exception('اجازه ردکردن این تماس را ندارید');
+      if (data == null) return;
+
+      if (data['callerId'] != _myId &&
+          data['calleeId'] != _myId) {
+        throw Exception('اجازه ردکردن این تماس را ندارید');
+      }
+
+      if (data['status'] == 'ringing') {
+        await call.update({
+          'status': 'rejected',
+          'endedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    } finally {
+      await dispose();
     }
-
-    if (data['status'] == 'ringing') {
-      await call.update({
-        'status': 'rejected',
-        'endedAt': FieldValue.serverTimestamp(),
-      });
-    }
-
-    await dispose();
   }
 
   Future<void> endCall() async {
@@ -404,10 +469,11 @@ class CallService {
         final snapshot = await call.get();
 
         if (snapshot.exists) {
-          final data = snapshot.data()!;
+          final data = snapshot.data();
 
-          if (data['callerId'] == _myId ||
-              data['calleeId'] == _myId) {
+          if (data != null &&
+              (data['callerId'] == _myId ||
+                  data['calleeId'] == _myId)) {
             if (data['status'] == 'ringing' ||
                 data['status'] == 'accepted') {
               await call.update({
@@ -418,6 +484,8 @@ class CallService {
           }
         }
       }
+    } catch (_) {
+      // حتی اگر شبکه قطع باشد، منابع محلی آزاد می‌شوند.
     } finally {
       await dispose();
     }
@@ -437,10 +505,9 @@ class CallService {
 
       _pendingCandidates.clear();
 
-      await _localStream?.dispose();
-      await _remoteStream?.dispose();
-
-      await _peerConnection?.close();
+      final localStream = _localStream;
+      final remoteStream = _remoteStream;
+      final peerConnection = _peerConnection;
 
       _localStream = null;
       _remoteStream = null;
@@ -449,6 +516,25 @@ class CallService {
 
       _remoteDescriptionSet = false;
       _answerApplied = false;
+      _processingAnswer = false;
+
+      try {
+        for (final track in localStream?.getTracks() ?? []) {
+          track.stop();
+        }
+      } catch (_) {}
+
+      try {
+        await localStream?.dispose();
+      } catch (_) {}
+
+      try {
+        await remoteStream?.dispose();
+      } catch (_) {}
+
+      try {
+        await peerConnection?.close();
+      } catch (_) {}
     } finally {
       _isDisposing = false;
     }
