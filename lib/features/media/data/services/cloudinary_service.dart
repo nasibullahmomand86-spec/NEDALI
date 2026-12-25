@@ -1,3 +1,4 @@
+
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -36,6 +37,44 @@ class CloudinaryService {
     return _upload(file, 'video');
   }
 
+  Future<Map<String, dynamic>> uploadAudio(String filePath) async {
+    final uri = Uri.parse(
+      'https://api.cloudinary.com/v1_1/'
+      '$_cloudName/video/upload',
+    );
+
+    final request = http.MultipartRequest('POST', uri);
+
+    request.fields['upload_preset'] = _uploadPreset;
+
+    request.files.add(
+      await http.MultipartFile.fromPath(
+        'file',
+        filePath,
+        filename: 'nedali_voice.m4a',
+      ),
+    );
+
+    final response = await request.send();
+    final result = await http.Response.fromStream(response);
+    final data = jsonDecode(result.body);
+
+    if (result.statusCode < 200 ||
+        result.statusCode >= 300) {
+      throw Exception(
+        data['error']?['message'] ?? 'آپلود صدا ناموفق بود',
+      );
+    }
+
+    return {
+      'url': data['secure_url'],
+      'publicId': data['public_id'],
+      'resourceType': 'audio',
+      'format': data['format'],
+      'bytes': data['bytes'],
+    };
+  }
+
   Future<Map<String, dynamic>> _upload(
     XFile file,
     String resourceType,
@@ -58,6 +97,7 @@ class CloudinaryService {
     );
 
     final streamedResponse = await request.send();
+
     final response = await http.Response.fromStream(
       streamedResponse,
     );
